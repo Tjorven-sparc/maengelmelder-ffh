@@ -1,0 +1,6 @@
+# Nie ins Repository: private Schlüssel
+.env
+*.key
+vapid*
+supabase/.temp/
+node_modules/

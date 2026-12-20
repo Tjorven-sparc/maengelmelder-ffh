@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mängelmelder FF Helse</title>
+<meta name="theme-color" content="#c8102e">
+<meta name="description" content="Mängel melden und den Stand sehen – Freiwillige Feuerwehr Helse">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mängel FFH">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <img src="icons/logo-160.png" alt="Wappen FF Helse" width="56" height="56">
+  <div>
+    <h1>Mängelmelder</h1>
+    <p>Freiwillige Feuerwehr Helse</p>
+  </div>
+</header>
+
+<div id="demo" class="banner" hidden>Demo-Modus: Beispieldaten, nur auf diesem Gerät. Gerätewart-PIN zum Testen: 123456</div>
+<div id="gwbar" class="gwbar" hidden>
+  <strong>Gerätewart-Modus</strong>
+  <button type="button" id="pushbtn" class="ghost">Push einschalten</button>
+  <button type="button" id="logout" class="ghost">Abmelden</button>
+  <p id="pushinfo" class="pushinfo" hidden></p>
+</div>
+
+<main>
+  <button type="button" id="openform" class="big">+ Mangel melden</button>
+
+  <form id="form" class="panel" hidden novalidate>
+    <h2>Neuer Mangel</h2>
+
+    <fieldset>
+      <legend>Fahrzeug oder Bereich</legend>
+      <div class="chips" id="f-bereich"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Was ist los?</legend>
+      <div class="chips" id="f-art"></div>
+    </fieldset>
+
+    <label for="f-text">Beschreibung</label>
+    <textarea id="f-text" rows="3" maxlength="1000" placeholder="z. B. Rechter Scheinwerfer flackert"></textarea>
+
+    <fieldset>
+      <legend>Wie dringend?</legend>
+      <div class="chips" id="f-dring"></div>
+    </fieldset>
+
+    <label for="f-foto" class="fotobtn">Foto hinzufügen (freiwillig)</label>
+    <input type="file" id="f-foto" accept="image/*" class="vh">
+    <div id="f-preview" class="preview" hidden>
+      <img alt="Vorschau des Fotos">
+      <button type="button" id="f-fotoweg" class="ghost">Foto entfernen</button>
+    </div>
+
+    <label for="f-name">Dein Name (freiwillig, für Rückfragen)</label>
+    <input type="text" id="f-name" maxlength="60" autocomplete="name" placeholder="leer lassen = anonym">
+
+    <p id="f-err" class="err" role="alert"></p>
+    <div class="row">
+      <button type="submit" id="f-send" class="big">Meldung senden</button>
+      <button type="button" id="f-cancel" class="ghost">Abbrechen</button>
+    </div>
+  </form>
+
+  <p id="count" class="count"></p>
+  <p id="loadmsg" class="loadmsg">Lade Meldungen …</p>
+  <div id="list"></div>
+</main>
+
+<footer>
+  <button type="button" id="gwopen" class="link">Gerätewart</button>
+  <form id="gwform" class="gwform" hidden novalidate>
+    <label for="gwpin">PIN des Gerätewarts</label>
+    <div class="row">
+      <input type="password" id="gwpin" inputmode="numeric" autocomplete="current-password" maxlength="12">
+      <button type="submit" class="big small">Anmelden</button>
+    </div>
+    <p id="gwerr" class="err" role="alert"></p>
+  </form>
+  <p id="install" class="install" hidden></p>
+</footer>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<div id="zoom" class="zoom" hidden><img alt="Foto der Meldung"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
