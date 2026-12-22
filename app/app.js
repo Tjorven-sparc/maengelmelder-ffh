@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const GW_KEY = 'ffh-gw-token';
 const NAME_KEY = 'ffh-name';
+const MEMBER_KEY = 'ffh-member-token';
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* egal */ } },
@@ -13,10 +14,18 @@ const store = {
 
 async function supabaseApi() {
   const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm');
-  const sb = createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: false } });
+  // Datenbank und Fotos prüfen bei jeder Anfrage, ob dieses Gerät registriert ist.
+  const memberFetch = (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    if (member && /\/(rest|storage)\/v1\//.test(String(input))) headers.set('x-member-token', member);
+    return fetch(input, { ...init, headers });
+  };
+  const sb = createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: false }, global: { fetch: memberFetch } });
   const fail = (error) => { if (error) throw new Error(error.message || 'Fehler beim Server'); };
   return {
     demo: false,
+    async register(name) { const { data, error } = await sb.rpc('member_register', { p_name: name }); fail(error); return data; },
+    async memberCheck() { const { data, error } = await sb.rpc('member_ok'); fail(error); return !!data; },
     async list() {
       const cutoff = new Date(Date.now() - CFG.erledigtAusblendenNachTagen * 864e5).toISOString();
       const { data, error } = await sb.from('reports').select('*')
@@ -42,9 +51,7 @@ async function supabaseApi() {
     async update(token, id, status, note) { const { error } = await sb.rpc('gw_update', { p_token: token, p_id: id, p_status: status, p_note: note }); fail(error); },
     async remove(token, id) { const { error } = await sb.rpc('gw_delete', { p_token: token, p_id: id }); fail(error); },
     async pushSubscribe(token, sub) { const { error } = await sb.rpc('gw_push_subscribe', { p_token: token, p_sub: sub }); fail(error); },
-    subscribe(cb) {
-      sb.channel('reports').on('postgres_changes', { event: '*', schema: 'public', table: 'reports' }, cb).subscribe();
-    },
+    subscribe(cb) { setInterval(() => { if (!document.hidden) cb(); }, 30000); },
   };
 }
 
@@ -66,6 +73,8 @@ function demoApi() {
   const TOKEN = 'demo-token';
   return {
     demo: true,
+    async register(name) { return name.trim().toLowerCase() === 'max könig' ? { token: 'demo-member', name: 'Max König' } : null; },
+    async memberCheck() { return member === 'demo-member'; },
     async list() {
       const cutoff = now - CFG.erledigtAusblendenNachTagen * 864e5;
       return load().filter((r) => r.status !== 'Erledigt' || Date.parse(r.done_at) > cutoff)
@@ -100,6 +109,7 @@ function demoApi() {
 let api;
 let rows = [];
 let token = store.get(GW_KEY);
+let member = store.get(MEMBER_KEY);
 let photoBlob = null;
 
 const toast = (msg) => {
@@ -155,9 +165,10 @@ function render() {
 
 async function reload() {
   try {
-    rows = await api.list();
+    const next = await api.list();
     $('loadmsg').hidden = true;
-    render();
+    // Nur bei Änderungen neu zeichnen, sonst gehen Eingaben des Gerätewarts verloren.
+    if (JSON.stringify(next) !== JSON.stringify(rows)) { rows = next; render(); }
   } catch (e) {
     $('loadmsg').hidden = false;
     $('loadmsg').textContent = 'Meldungen konnten nicht geladen werden. Internet prüfen und Seite neu laden.';
@@ -237,10 +248,45 @@ async function enablePush() {
   }
 }
 
+/* ---------- Name registrieren ---------- */
+
+function setMember(t) {
+  member = t; store.set(MEMBER_KEY, t);
+  $('gate').hidden = !!t;
+  $('app').hidden = !t;
+}
+
+async function openApp() {
+  if (token) {
+    try { if (!(await api.check(token))) token = null; } catch { /* offline: Token behalten */ }
+  }
+  setGw(token);
+  await reload();
+  api.subscribe(reloadSoon);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
+}
+
 /* ---------- Start ---------- */
 
 {
   resetForm();
+  setMember(member);
+
+  $('gateform').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('gatesend'); btn.disabled = true;
+    $('gateerr').textContent = '';
+    try {
+      const m = await api.register($('gatename').value);
+      if (!m) { $('gateerr').textContent = 'Ungültiger Name'; return; }
+      setMember(m.token);
+      store.set(NAME_KEY, m.name);
+      resetForm();
+      await openApp();
+    } catch (ex) {
+      $('gateerr').textContent = /Versuche/.test(ex.message) ? ex.message : 'Prüfung hat nicht geklappt. Internet prüfen und nochmal versuchen.';
+    } finally { btn.disabled = false; }
+  });
 
   $('openform').addEventListener('click', () => {
     $('form').hidden = false; $('openform').hidden = true;
@@ -342,16 +388,14 @@ async function enablePush() {
   try {
     api = CFG.supabaseUrl ? await supabaseApi() : demoApi();
   } catch {
-    $('loadmsg').textContent = 'App konnte nicht starten. Internet prüfen und Seite neu laden.';
+    $('loadmsg').textContent = $('gateerr').textContent = 'App konnte nicht starten. Internet prüfen und Seite neu laden.';
   }
   if (api) {
     $('demo').hidden = !api.demo;
-    if (token) {
-      try { if (!(await api.check(token))) token = null; } catch { /* offline: Token behalten */ }
+    $('gatesend').disabled = false;
+    if (member) {
+      try { if (!(await api.memberCheck())) setMember(null); } catch { /* offline: Registrierung behalten */ }
     }
-    setGw(token);
-    await reload();
-    api.subscribe(reloadSoon);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
+    if (member) await openApp();
   }
 }

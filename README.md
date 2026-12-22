@@ -13,11 +13,11 @@ Anforderungen: [ANFORDERUNGEN.md](ANFORDERUNGEN.md)
 | `supabase/functions/notify/` | Server-Funktion für Push-Nachrichten an den Gerätewart. |
 | `.github/workflows/` | Veröffentlichen auf GitHub Pages und Supabase wach halten. |
 
-Technik: kein Build-Schritt. Supabase (kostenlos) für Datenbank, Fotos, Live-Aktualisierung und Push. GitHub Pages (kostenlos) für die Webseite.
+Technik: kein Build-Schritt. Supabase (kostenlos) für Datenbank, Fotos und Push. GitHub Pages (kostenlos) für die Webseite.
 
 ## Lokal testen (Demo-Modus)
 
-Ohne Eintrag in `app/config.js` läuft die App im Demo-Modus mit Beispieldaten. Gerätewart-PIN im Demo: `123456`.
+Ohne Eintrag in `app/config.js` läuft die App im Demo-Modus mit Beispieldaten. Name im Demo: `Max König`, Gerätewart-PIN im Demo: `123456`.
 
 ```powershell
 python -m http.server 5173 --bind 127.0.0.1 --directory app
@@ -41,6 +41,16 @@ Dann im Browser `http://localhost:5173` öffnen.
    select public.gw_set_pin('HIER-DIE-PIN');
    ```
    Die PIN später ändern geht genauso. Dabei werden alle angemeldeten Geräte abgemeldet.
+
+4. Erlaubte Namen eintragen. Nur diese Personen kommen in die App, auch der Gerätewart muss dabei sein:
+   ```sql
+   insert into public.members (name) values ('Vorname Nachname');
+   ```
+   Name entfernen (sperrt auch alle Handys dieser Person):
+   ```sql
+   delete from public.members where name_key = public.member_key('Vorname Nachname');
+   ```
+   Die Namen **nie** in eine Datei im Repository schreiben, es ist öffentlich.
 
 ### 3. Zugangsdaten in die App eintragen
 
@@ -88,7 +98,9 @@ Der Ablauf „Supabase wach halten“ fragt alle 3 Tage die Datenbank ab. Ohne i
 
 ## Sicherheit
 
-- Melden und Lesen geht für jeden mit dem Link (so gewünscht). Status ändern, Notizen und Löschen nur mit Gerätewart-Anmeldung.
+- Melden und Lesen geht nur auf Geräten, auf denen ein hinterlegter Name registriert wurde. Das prüft die Datenbank. Die Namensliste ist aus der App nicht lesbar.
+- Der Name ist kein Passwort: Wer den Link und einen hinterlegten Namen kennt, kommt hinein.
+- Status ändern, Notizen und Löschen nur mit Gerätewart-Anmeldung.
 - Die PIN prüft die Datenbank, nicht das Handy. Nach 10 falschen Versuchen in 15 Minuten ist die Anmeldung gesperrt.
 - Eine Anmeldung gilt 180 Tage pro Gerät. Neue PIN setzen meldet alle Geräte ab.
 - Fotos liegen in einem öffentlichen Speicher. Wer den genauen Link eines Fotos hat, kann es sehen.

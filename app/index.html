@@ -22,7 +22,7 @@
   </div>
 </header>
 
-<div id="demo" class="banner" hidden>Demo-Modus: Beispieldaten, nur auf diesem Gerät. Gerätewart-PIN zum Testen: 123456</div>
+<div id="demo" class="banner" hidden>Demo-Modus: Beispieldaten, nur auf diesem Gerät. Name zum Testen: Max König. Gerätewart-PIN zum Testen: 123456</div>
 <div id="gwbar" class="gwbar" hidden>
   <strong>Gerätewart-Modus</strong>
   <button type="button" id="pushbtn" class="ghost">Push einschalten</button>
@@ -30,7 +30,17 @@
   <p id="pushinfo" class="pushinfo" hidden></p>
 </div>
 
-<main>
+<section id="gate" class="gate" hidden>
+  <form id="gateform" class="panel" novalidate>
+    <h2>Name registrieren</h2>
+    <label for="gatename">Vor- und Nachname</label>
+    <input type="text" id="gatename" maxlength="60" autocomplete="name">
+    <p id="gateerr" class="err" role="alert"></p>
+    <button type="submit" id="gatesend" class="big" disabled>Bestätigen</button>
+  </form>
+</section>
+
+<main id="app" hidden>
   <button type="button" id="openform" class="big">+ Mangel melden</button>
 
   <form id="form" class="panel" hidden novalidate>
@@ -77,7 +87,7 @@
 </main>
 
 <footer>
-  <button type="button" id="gwopen" class="link">Gerätewart</button>
+  <button type="button" id="gwopen" class="link" hidden>Gerätewart</button>
   <form id="gwform" class="gwform" hidden novalidate>
     <label for="gwpin">PIN des Gerätewarts</label>
     <div class="row">
