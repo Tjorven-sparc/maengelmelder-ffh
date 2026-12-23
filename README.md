@@ -36,19 +36,22 @@ Dann im Browser `http://localhost:5173` öffnen.
 
 1. Im Projekt links **SQL Editor** öffnen.
 2. Den kompletten Inhalt von `supabase/schema.sql` einfügen und **Run** klicken.
-3. Die Gerätewart-PIN setzen (6 bis 12 Ziffern), wieder im SQL Editor:
+3. Eine Feuerwehr freigeben, wieder im SQL Editor: Code (Kleinbuchstaben, Ziffern, Bindestrich), Name und Gerätewart-PIN (4 bis 12 Ziffern):
    ```sql
-   select public.gw_set_pin('HIER-DIE-PIN');
+   select public.wehr_add('code', 'Name der Feuerwehr', 'HIER-DIE-PIN');
    ```
-   Die PIN später ändern geht genauso. Dabei werden alle angemeldeten Geräte abgemeldet.
+   Die PIN später ändern. Dabei werden alle Gerätewart-Geräte dieser Wehr abgemeldet:
+   ```sql
+   select public.gw_set_pin('code', 'NEUE-PIN');
+   ```
 
 4. Erlaubte Namen eintragen. Nur diese Personen kommen in die App, auch der Gerätewart muss dabei sein:
    ```sql
-   insert into public.members (name) values ('Vorname Nachname');
+   insert into public.members (wehr_id, name) values (public.wehr_von('code'), 'Vorname Nachname');
    ```
    Name entfernen (sperrt auch alle Handys dieser Person):
    ```sql
-   delete from public.members where name_key = public.member_key('Vorname Nachname');
+   delete from public.members where wehr_id = public.wehr_von('code') and name_key = public.member_key('Vorname Nachname');
    ```
    Die Namen **nie** in eine Datei im Repository schreiben, es ist öffentlich.
 
@@ -98,10 +101,11 @@ Der Ablauf „Supabase wach halten“ fragt alle 3 Tage die Datenbank ab. Ohne i
 
 ## Sicherheit
 
+- Jede Feuerwehr sieht und ändert nur ihre eigenen Meldungen. Das prüft die Datenbank.
 - Melden und Lesen geht nur auf Geräten, auf denen ein hinterlegter Name registriert wurde. Das prüft die Datenbank. Die Namensliste ist aus der App nicht lesbar.
 - Der Name ist kein Passwort: Wer den Link und einen hinterlegten Namen kennt, kommt hinein.
 - Status ändern, Notizen und Löschen nur mit Gerätewart-Anmeldung.
-- Die PIN prüft die Datenbank, nicht das Handy. Nach 10 falschen Versuchen in 15 Minuten ist die Anmeldung gesperrt.
+- Die PIN prüft die Datenbank, nicht das Handy. Anmelden geht nur auf einem registrierten Gerät. Nach 10 falschen Versuchen in 15 Minuten ist die Anmeldung für diese Wehr gesperrt.
 - Eine Anmeldung gilt 180 Tage pro Gerät. Neue PIN setzen meldet alle Geräte ab.
 - Fotos liegen in einem öffentlichen Speicher. Wer den genauen Link eines Fotos hat, kann es sehen.
 

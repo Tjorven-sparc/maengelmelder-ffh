@@ -1,4 +1,4 @@
-// Edge Function "notify": schickt bei einer neuen Meldung eine Push-Nachricht an den Gerätewart.
+// Edge Function "notify": schickt bei einer neuen Meldung eine Push-Nachricht an den Gerätewart derselben Wehr.
 // Die App ruft sie nach dem Melden mit der ID auf. Jede Meldung löst höchstens eine Nachricht aus,
 // und nur in den ersten 2 Minuten nach dem Anlegen.
 // Benötigte Secrets: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (z. B. mailto:adresse@beispiel.de)
@@ -28,7 +28,7 @@ Deno.serve(async (req) => {
     .update({ notified: true })
     .eq('id', id).eq('notified', false)
     .gt('created_at', new Date(Date.now() - 120_000).toISOString())
-    .select('bereich, art, dringlichkeit, text')
+    .select('wehr_id, bereich, art, dringlichkeit, text')
     .maybeSingle();
   if (error) return json({ error: error.message }, 500);
   if (!r) return json({ sent: 0 });
@@ -39,7 +39,7 @@ Deno.serve(async (req) => {
     Deno.env.get('VAPID_PRIVATE_KEY')!,
   );
 
-  const { data: subs } = await sb.from('push_subs').select('id, sub');
+  const { data: subs } = await sb.from('push_subs').select('id, sub').eq('wehr_id', r.wehr_id);
   const payload = JSON.stringify({
     title: `${r.dringlichkeit === 'Sofort' ? 'SOFORT: ' : ''}${r.bereich} – ${r.art}`,
     body: String(r.text).slice(0, 140),

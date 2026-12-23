@@ -1,15 +1,85 @@
--- Mängelmelder FF Helse – Datenbank
--- Einmal komplett im Supabase SQL Editor ausführen (siehe README.md).
--- Danach die PIN setzen:  select public.gw_set_pin('DEINE-PIN');   (6 bis 12 Ziffern)
+-- Mängelmelder für Feuerwehren – Datenbank
+-- Komplett im Supabase SQL Editor ausführen (siehe README.md). Kann mehrfach laufen.
+-- Eine Datenbank von vor der Trennung nach Feuerwehren wird dabei umgestellt, alles Vorhandene gehört dann zu "helse".
+-- Danach eine Wehr anlegen:  select public.wehr_add('code', 'Name der Feuerwehr', 'PIN');   (PIN: 4 bis 12 Ziffern)
 
 create extension if not exists pgcrypto with schema extensions;
+
+-- ---------- Feuerwehren ----------
+-- Jede Wehr hat einen Code (Kleinbuchstaben, Ziffern, Bindestrich). Alle anderen Daten hängen an genau einer Wehr.
+create table if not exists public.wehren (
+  id         uuid primary key default gen_random_uuid(),
+  code       text not null unique check (code ~ '^[a-z0-9][a-z0-9-]{1,29}$'),
+  name       text not null check (char_length(btrim(name)) between 3 and 80),
+  created_at timestamptz not null default now()
+);
+alter table public.wehren enable row level security;
+revoke all on public.wehren from anon, authenticated;
+
+-- Umstellung einer alten Datenbank (nur eine Wehr). Läuft nur, wenn die Spalte wehr_id noch fehlt.
+do $$
+declare w uuid;
+begin
+  if to_regclass('public.members') is null or exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'members' and column_name = 'wehr_id'
+  ) then return; end if;
+
+  insert into public.wehren (code, name) values ('helse', 'Freiwillige Feuerwehr Helse') returning id into w;
+
+  alter table public.members add column wehr_id uuid references public.wehren (id) on delete cascade;
+  update public.members set wehr_id = w;
+  alter table public.members alter column wehr_id set not null;
+  alter table public.members drop constraint if exists members_name_key_key;
+  alter table public.members add constraint members_wehr_name_key unique (wehr_id, name_key);
+
+  alter table public.reports add column wehr_id uuid references public.wehren (id) on delete cascade;
+  update public.reports set wehr_id = w;
+  alter table public.reports alter column wehr_id set not null;
+  alter table public.reports drop constraint if exists reports_photo_path_check;
+  alter table public.reports add constraint reports_photo_path_check
+    check (photo_path is null or photo_path ~ '^([a-z0-9][a-z0-9-]{1,29}/)?[0-9a-f-]{36}\.jpg$');
+
+  alter table public.gw_config add column wehr_id uuid references public.wehren (id) on delete cascade;
+  update public.gw_config set wehr_id = w;
+  alter table public.gw_config drop column id;
+  alter table public.gw_config add primary key (wehr_id);
+
+  alter table public.gw_sessions add column wehr_id uuid references public.wehren (id) on delete cascade;
+  update public.gw_sessions set wehr_id = w;
+  alter table public.gw_sessions alter column wehr_id set not null;
+
+  alter table public.push_subs add column wehr_id uuid references public.wehren (id) on delete cascade;
+  update public.push_subs set wehr_id = w;
+  alter table public.push_subs alter column wehr_id set not null;
+
+  delete from public.member_failed;
+  alter table public.member_failed add column wehr_id uuid not null references public.wehren (id) on delete cascade;
+  delete from public.gw_failed;
+  alter table public.gw_failed add column wehr_id uuid not null references public.wehren (id) on delete cascade;
+end $$;
+
+-- Alte Funktionen ohne Wehr entfernen.
+drop function if exists public.member_register(text);
+drop function if exists public.gw_set_pin(text);
+
+-- Code einer Wehr in ihre ID umwandeln. Nur für den SQL Editor.
+create or replace function public.wehr_von(p_code text) returns uuid
+language plpgsql security definer stable set search_path = public as $$
+declare w uuid;
+begin
+  select id into w from wehren where code = lower(btrim(p_code));
+  if w is null then raise exception 'Keine Feuerwehr mit dem Code "%".', p_code; end if;
+  return w;
+end $$;
+revoke execute on function public.wehr_von(text) from public, anon, authenticated;
 
 -- ---------- Erlaubte Namen ----------
 -- Nur wer hier steht, kommt in die App. Die Namen gehören NUR in die Datenbank, nie in diese Datei
 -- (das Repository ist öffentlich). Name eintragen, im SQL Editor:
---   insert into public.members (name) values ('Vorname Nachname');
+--   insert into public.members (wehr_id, name) values (public.wehr_von('code'), 'Vorname Nachname');
 -- Name entfernen (sperrt auch alle Handys dieser Person):
---   delete from public.members where name_key = public.member_key('Vorname Nachname');
+--   delete from public.members where wehr_id = public.wehr_von('code') and name_key = public.member_key('Vorname Nachname');
 
 -- Vergleichsform: Groß/klein und überflüssige Leerzeichen spielen keine Rolle.
 create or replace function public.member_key(p_name text) returns text
@@ -19,10 +89,12 @@ $$;
 
 create table if not exists public.members (
   id         uuid primary key default gen_random_uuid(),
+  wehr_id    uuid not null references public.wehren (id) on delete cascade,
   name       text not null check (char_length(btrim(name)) between 3 and 60),
-  name_key   text generated always as (public.member_key(name)) stored unique,
+  name_key   text generated always as (public.member_key(name)) stored,
   rolle      text not null default 'kamerad' check (rolle in ('kamerad', 'admin')),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint members_wehr_name_key unique (wehr_id, name_key)
 );
 -- Ein Eintrag pro registriertem Gerät. Läuft nicht ab.
 create table if not exists public.member_sessions (
@@ -30,54 +102,73 @@ create table if not exists public.member_sessions (
   member_id  uuid not null references public.members (id) on delete cascade,
   created_at timestamptz not null default now()
 );
-create table if not exists public.member_failed (at timestamptz not null default now());
+create table if not exists public.member_failed (
+  at      timestamptz not null default now(),
+  wehr_id uuid not null references public.wehren (id) on delete cascade
+);
 
 alter table public.members         enable row level security;
 alter table public.member_sessions enable row level security;
 alter table public.member_failed   enable row level security;
 revoke all on public.members, public.member_sessions, public.member_failed from anon, authenticated;
 
--- Registrieren: gibt Token und Namen zurück, oder null, wenn der Name nicht hinterlegt ist.
--- Nach 30 Fehlversuchen in 15 Minuten ist das Registrieren gesperrt.
-create or replace function public.member_register(p_name text) returns jsonb
+-- Registrieren: gibt Token, Namen und Wehr zurück, oder null, wenn Code oder Name nicht hinterlegt ist.
+-- Nach 30 Fehlversuchen in 15 Minuten ist das Registrieren für diese Wehr gesperrt.
+create or replace function public.member_register(p_code text, p_name text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare m members; t uuid;
+declare w wehren; m members; t uuid;
 begin
-  if (select count(*) from member_failed where at > now() - interval '15 minutes') >= 30 then
+  select * into w from wehren where code = lower(btrim(p_code));
+  if w.id is null then return null; end if;
+  if (select count(*) from member_failed where wehr_id = w.id and at > now() - interval '15 minutes') >= 30 then
     raise exception 'Zu viele falsche Versuche. Bitte 15 Minuten warten.';
   end if;
-  select * into m from members where name_key = member_key(p_name);
+  select * into m from members where wehr_id = w.id and name_key = member_key(p_name);
   if m.id is null then
-    insert into member_failed default values;
+    insert into member_failed (wehr_id) values (w.id);
     return null;
   end if;
   delete from member_failed where at < now() - interval '1 day';
   insert into member_sessions (member_id) values (m.id) returning token into t;
-  return jsonb_build_object('token', t, 'name', m.name);
+  return jsonb_build_object('token', t, 'name', m.name, 'code', w.code, 'wehr', w.name);
 end $$;
 
--- Ist die Anfrage von einem registrierten Gerät? Die App schickt das Token im Header x-member-token.
-create or replace function public.member_ok() returns boolean
+-- Zu welcher Wehr gehört das Gerät? null, wenn es nicht registriert ist.
+-- Die App schickt das Token im Header x-member-token.
+create or replace function public.member_wehr() returns uuid
 language sql security definer stable set search_path = public as $$
-  select exists (
-    select 1 from member_sessions
-    where token::text = nullif(current_setting('request.headers', true), '')::json ->> 'x-member-token'
-  );
+  select m.wehr_id from member_sessions s join members m on m.id = s.member_id
+  where s.token::text = nullif(current_setting('request.headers', true), '')::json ->> 'x-member-token';
 $$;
 
-revoke execute on function public.member_key(text), public.member_register(text), public.member_ok() from public, anon, authenticated;
-grant execute on function public.member_register(text), public.member_ok() to anon, authenticated;
+create or replace function public.member_ok() returns boolean
+language sql security definer stable set search_path = public as $$
+  select member_wehr() is not null;
+$$;
+
+-- Code und Name der eigenen Wehr, oder null, wenn das Gerät nicht registriert ist.
+create or replace function public.member_info() returns jsonb
+language sql security definer stable set search_path = public as $$
+  select jsonb_build_object('code', code, 'wehr', name) from wehren where id = member_wehr();
+$$;
+
+revoke execute on function public.member_key(text), public.member_register(text, text), public.member_wehr(),
+  public.member_ok(), public.member_info() from public, anon, authenticated;
+grant execute on function public.member_register(text, text), public.member_wehr(),
+  public.member_ok(), public.member_info() to anon, authenticated;
 
 -- ---------- Meldungen ----------
 create table if not exists public.reports (
   id            uuid primary key default gen_random_uuid(),
+  wehr_id       uuid not null references public.wehren (id) on delete cascade,
   created_at    timestamptz not null default now(),
   bereich       text not null check (char_length(bereich) between 1 and 40),
   art           text not null check (art in ('defekt', 'beschädigt', 'fehlt')),
   dringlichkeit text not null default 'Bald' check (dringlichkeit in ('Kann warten', 'Bald', 'Sofort')),
   text          text not null check (char_length(text) between 3 and 1000),
   name          text check (name is null or char_length(name) <= 60),
-  photo_path    text check (photo_path is null or photo_path ~ '^[0-9a-f-]{36}\.jpg$'),
+  photo_path    text constraint reports_photo_path_check
+                check (photo_path is null or photo_path ~ '^([a-z0-9][a-z0-9-]{1,29}/)?[0-9a-f-]{36}\.jpg$'),
   status        text not null default 'Gesendet'
                 check (status in ('Gesendet', 'Gesehen', 'In Bearbeitung', 'Teile bestellt', 'Erledigt')),
   note          text check (note is null or char_length(note) <= 500),
@@ -85,20 +176,26 @@ create table if not exists public.reports (
   done_at       timestamptz,
   notified      boolean not null default false
 );
-create index if not exists reports_created_idx on public.reports (created_at desc);
+-- Die Wehr setzt die Datenbank selbst. Die App darf diese Spalte nicht schreiben.
+alter table public.reports alter column wehr_id set default public.member_wehr();
+drop index if exists public.reports_created_idx;
+create index if not exists reports_wehr_created_idx on public.reports (wehr_id, created_at desc);
 
 alter table public.reports enable row level security;
 
--- Nur registrierte Kameraden dürfen die Liste lesen.
+-- Nur registrierte Kameraden dürfen lesen, und nur die Meldungen der eigenen Wehr.
 drop policy if exists "alle lesen" on public.reports;
 drop policy if exists "kameraden lesen" on public.reports;
-create policy "kameraden lesen" on public.reports for select to anon, authenticated using ((select public.member_ok()));
+create policy "kameraden lesen" on public.reports for select to anon, authenticated
+  using (wehr_id = (select public.member_wehr()));
 
--- Nur registrierte Kameraden dürfen melden, und nur neue Meldungen mit Status "Gesendet".
+-- Nur registrierte Kameraden dürfen melden, nur für die eigene Wehr, mit Status "Gesendet" und Foto aus dem eigenen Ordner.
 drop policy if exists "alle melden" on public.reports;
 drop policy if exists "kameraden melden" on public.reports;
 create policy "kameraden melden" on public.reports for insert to anon, authenticated
-  with check ((select public.member_ok()) and status = 'Gesendet' and note is null and status_at is null and done_at is null and notified = false);
+  with check (wehr_id = (select public.member_wehr())
+    and (photo_path is null or split_part(photo_path, '/', 1) = (select public.member_info() ->> 'code'))
+    and status = 'Gesendet' and note is null and status_at is null and done_at is null and notified = false);
 
 -- Nur diese Spalten darf die App beim Melden setzen. Ändern und Löschen geht nur über die Gerätewart-Funktionen.
 revoke insert, update, delete on public.reports from anon, authenticated;
@@ -107,17 +204,22 @@ grant insert (bereich, art, dringlichkeit, text, name, photo_path) on public.rep
 
 -- ---------- Gerätewart ----------
 create table if not exists public.gw_config (
-  id       int primary key default 1 check (id = 1),
+  wehr_id  uuid primary key references public.wehren (id) on delete cascade,
   pin_hash text not null
 );
 create table if not exists public.gw_sessions (
   token      uuid primary key default gen_random_uuid(),
+  wehr_id    uuid not null references public.wehren (id) on delete cascade,
   created_at timestamptz not null default now(),
   expires_at timestamptz not null default now() + interval '180 days'
 );
-create table if not exists public.gw_failed (at timestamptz not null default now());
+create table if not exists public.gw_failed (
+  at      timestamptz not null default now(),
+  wehr_id uuid not null references public.wehren (id) on delete cascade
+);
 create table if not exists public.push_subs (
   id         uuid primary key default gen_random_uuid(),
+  wehr_id    uuid not null references public.wehren (id) on delete cascade,
   endpoint   text not null unique,
   sub        jsonb not null,
   created_at timestamptz not null default now()
@@ -129,84 +231,106 @@ alter table public.gw_failed   enable row level security;
 alter table public.push_subs   enable row level security;
 revoke all on public.gw_config, public.gw_sessions, public.gw_failed, public.push_subs from anon, authenticated;
 
--- PIN setzen (nur im SQL Editor, nicht aus der App aufrufbar). Meldet alle Geräte ab.
-create or replace function public.gw_set_pin(p_pin text) returns void
+-- PIN einer Wehr setzen (nur im SQL Editor, nicht aus der App aufrufbar). Meldet alle Gerätewart-Geräte dieser Wehr ab.
+create or replace function public.gw_set_pin(p_code text, p_pin text) returns void
 language plpgsql security definer set search_path = public, extensions as $$
+declare w uuid := wehr_von(p_code);
 begin
-  if p_pin !~ '^[0-9]{6,12}$' then
-    raise exception 'Die PIN muss 6 bis 12 Ziffern haben.';
+  if p_pin is null or p_pin !~ '^[0-9]{4,12}$' then
+    raise exception 'Die PIN muss 4 bis 12 Ziffern haben.';
   end if;
-  insert into gw_config (id, pin_hash) values (1, crypt(p_pin, gen_salt('bf')))
-  on conflict (id) do update set pin_hash = excluded.pin_hash;
-  delete from gw_sessions;
+  insert into gw_config (wehr_id, pin_hash) values (w, crypt(p_pin, gen_salt('bf')))
+  on conflict (wehr_id) do update set pin_hash = excluded.pin_hash;
+  delete from gw_sessions where wehr_id = w;
 end $$;
 
--- Anmelden: gibt ein Token zurück, oder null bei falscher PIN.
--- Nach 10 Fehlversuchen in 15 Minuten ist die Anmeldung gesperrt.
+-- Neue Wehr freigeben (nur im SQL Editor): legt sie mit Code, Name und Gerätewart-PIN an.
+create or replace function public.wehr_add(p_code text, p_name text, p_pin text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into wehren (code, name) values (lower(btrim(p_code)), btrim(p_name));
+  perform gw_set_pin(p_code, p_pin);
+end $$;
+
+-- Anmelden: gibt ein Token zurück, oder null bei falscher PIN. Es gilt die PIN der Wehr, bei der das Gerät registriert ist.
+-- Nach 10 Fehlversuchen in 15 Minuten ist die Anmeldung für diese Wehr gesperrt.
 create or replace function public.gw_login(p_pin text) returns uuid
 language plpgsql security definer set search_path = public, extensions as $$
-declare h text; t uuid;
+declare w uuid := member_wehr(); h text; t uuid;
 begin
-  if (select count(*) from gw_failed where at > now() - interval '15 minutes') >= 10 then
+  if w is null then raise exception 'Dieses Gerät ist nicht registriert.'; end if;
+  if (select count(*) from gw_failed where wehr_id = w and at > now() - interval '15 minutes') >= 10 then
     raise exception 'Zu viele falsche Versuche. Bitte 15 Minuten warten.';
   end if;
-  select pin_hash into h from gw_config where id = 1;
+  select pin_hash into h from gw_config where wehr_id = w;
   if h is null or p_pin is null or crypt(p_pin, h) <> h then
-    insert into gw_failed default values;
+    insert into gw_failed (wehr_id) values (w);
     return null;
   end if;
   delete from gw_failed where at < now() - interval '1 day';
   delete from gw_sessions where expires_at < now();
-  insert into gw_sessions default values returning token into t;
+  insert into gw_sessions (wehr_id) values (w) returning token into t;
   return t;
 end $$;
 
+-- Wehr einer gültigen Gerätewart-Anmeldung, sonst null. Das Gerät muss bei derselben Wehr registriert sein.
+create or replace function public.gw_wehr(p_token uuid) returns uuid
+language sql security definer stable set search_path = public as $$
+  select wehr_id from gw_sessions where token = p_token and expires_at > now() and wehr_id = member_wehr();
+$$;
+
 create or replace function public.gw_check(p_token uuid) returns boolean
 language sql security definer stable set search_path = public as $$
-  select exists (select 1 from gw_sessions where token = p_token and expires_at > now());
+  select gw_wehr(p_token) is not null;
 $$;
 
 create or replace function public.gw_update(p_token uuid, p_id uuid, p_status text, p_note text) returns void
 language plpgsql security definer set search_path = public as $$
+declare w uuid := gw_wehr(p_token);
 begin
-  if not gw_check(p_token) then raise exception 'Nicht angemeldet'; end if;
+  if w is null then raise exception 'Nicht angemeldet'; end if;
   update reports set
     status    = p_status,
     note      = nullif(btrim(coalesce(p_note, '')), ''),
     status_at = now(),
     done_at   = case when p_status = 'Erledigt' then coalesce(done_at, now()) else null end
-  where id = p_id;
+  where id = p_id and wehr_id = w;
 end $$;
 
 create or replace function public.gw_delete(p_token uuid, p_id uuid) returns void
 language plpgsql security definer set search_path = public as $$
+declare w uuid := gw_wehr(p_token);
 begin
-  if not gw_check(p_token) then raise exception 'Nicht angemeldet'; end if;
-  delete from reports where id = p_id;
+  if w is null then raise exception 'Nicht angemeldet'; end if;
+  delete from reports where id = p_id and wehr_id = w;
 end $$;
 
 create or replace function public.gw_push_subscribe(p_token uuid, p_sub jsonb) returns void
 language plpgsql security definer set search_path = public as $$
+declare w uuid := gw_wehr(p_token);
 begin
-  if not gw_check(p_token) then raise exception 'Nicht angemeldet'; end if;
+  if w is null then raise exception 'Nicht angemeldet'; end if;
   if coalesce(p_sub->>'endpoint', '') !~ '^https://' then raise exception 'Ungültiges Push-Abo'; end if;
-  insert into push_subs (endpoint, sub) values (p_sub->>'endpoint', p_sub)
-  on conflict (endpoint) do update set sub = excluded.sub;
+  insert into push_subs (wehr_id, endpoint, sub) values (w, p_sub->>'endpoint', p_sub)
+  on conflict (endpoint) do update set sub = excluded.sub, wehr_id = excluded.wehr_id;
 end $$;
 
 -- Rechte: Funktionen sind sonst für alle aufrufbar.
-revoke execute on function public.gw_set_pin(text) from public, anon, authenticated;
+revoke execute on function public.gw_set_pin(text, text), public.wehr_add(text, text, text), public.gw_wehr(uuid)
+  from public, anon, authenticated;
 revoke execute on function public.gw_login(text), public.gw_check(uuid), public.gw_update(uuid, uuid, text, text),
   public.gw_delete(uuid, uuid), public.gw_push_subscribe(uuid, jsonb) from public;
 grant execute on function public.gw_login(text), public.gw_check(uuid), public.gw_update(uuid, uuid, text, text),
   public.gw_delete(uuid, uuid), public.gw_push_subscribe(uuid, jsonb) to anon, authenticated;
 
 -- ---------- Fotos ----------
--- Öffentlicher Ordner, max. 3 MB pro Foto, nur JPEG. Die App verkleinert Fotos vorher.
+-- Öffentlicher Speicher, max. 3 MB pro Foto, nur JPEG. Die App verkleinert Fotos vorher.
+-- Jede Wehr lädt nur in ihren eigenen Ordner hoch: code/uuid.jpg. Ältere Fotos von Helse liegen ohne Ordner.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('fotos', 'fotos', true, 3145728, array['image/jpeg'])
 on conflict (id) do nothing;
 
 drop policy if exists "fotos hochladen" on storage.objects;
 create policy "fotos hochladen" on storage.objects for insert to anon, authenticated
-  with check ((select public.member_ok()) and bucket_id = 'fotos' and name ~ '^[0-9a-f-]{36}\.jpg$');
+  with check (bucket_id = 'fotos' and split_part(name, '/', 1) = (select public.member_info() ->> 'code')
+    and split_part(name, '/', 2) ~ '^[0-9a-f-]{36}\.jpg$' and split_part(name, '/', 3) = '');

@@ -4,3 +4,7 @@
 vapid*
 supabase/.temp/
 node_modules/
+
+# Graphify: nur lokal
+graphify-out/
+update graphify.bat
