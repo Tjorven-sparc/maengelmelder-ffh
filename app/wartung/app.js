@@ -102,7 +102,7 @@ function ansicht(name, text = '') {
   $('inhalt').hidden = $('unten').hidden = name !== 'liste';
 }
 
-const KEIN_ZUGANG = 'Kein Zugang. Dieser Bereich ist nur für den Gerätewart.';
+const KEIN_ZUGANG = 'Kein Zugang. Dieser Bereich ist nur für den Gerätewart. Bitte zuerst im Mängelmelder als Gerätewart anmelden.';
 
 // leise = Liste stehen lassen, wenn gerade keine Verbindung da ist
 async function laden(leise = false) {

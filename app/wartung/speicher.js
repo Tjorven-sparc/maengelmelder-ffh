@@ -51,13 +51,16 @@ const testbetrieb = {
 };
 
 // ---------- Datenbank (Supabase, siehe supabase/schema.sql) ----------
-const TOKEN = 'ffh-member-token'; // Anmeldung vom Mängelmelder, gleiche Adresse, darum hier lesbar
+// Anmeldungen vom Mängelmelder: Name und Gerätewart. Gleiche Adresse, darum hier lesbar.
+const TOKEN = 'ffh-member-token';
+const GW_TOKEN = 'ffh-gw-token';
 const SEITE = 1000; // so viele Zeilen liefert Supabase höchstens auf einmal
 
 class Abgemeldet extends Error {}
 
 const datenbank = {
   token: null,
+  gwToken: null,
 
   async anfrage(pfad, body) {
     let antwort;
@@ -65,7 +68,7 @@ const datenbank = {
     try {
       antwort = await fetch(`${CFG.supabaseUrl}/rest/v1/${pfad}`, {
         method: body ? 'POST' : 'GET',
-        headers: { apikey: CFG.supabaseKey, 'Content-Type': 'application/json', ...(this.token && { 'x-member-token': this.token }) },
+        headers: { apikey: CFG.supabaseKey, 'Content-Type': 'application/json', ...(this.token && { 'x-member-token': this.token, 'x-gw-token': this.gwToken }) },
         body: body && JSON.stringify(body),
         cache: 'no-store',
         signal: AbortSignal.timeout(15000),
@@ -96,8 +99,9 @@ const datenbank = {
   async laden() {
     try {
       this.token = localStorage.getItem(TOKEN);
+      this.gwToken = localStorage.getItem(GW_TOKEN);
     } catch { /* kein Speicher, also kein Zugang */ }
-    if (!this.token) throw new Abgemeldet();
+    if (!this.token || !this.gwToken) throw new Abgemeldet();
     // Ohne Zugang liefert die Datenbank leere Listen statt eines Fehlers. Darum erst fragen.
     if (!(await this.anfrage('rpc/angemeldet', {}))) throw new Abgemeldet();
     const [eintraege, pruefungen] = await Promise.all([this.alle('eintraege'), this.alle('pruefungen')]);

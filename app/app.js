@@ -18,6 +18,7 @@ async function supabaseApi() {
   const memberFetch = (input, init = {}) => {
     const headers = new Headers(init.headers);
     if (member && /\/(rest|storage)\/v1\//.test(String(input))) headers.set('x-member-token', member);
+    if (token && /\/rpc\/wartung_button/.test(String(input))) headers.set('x-gw-token', token);
     return fetch(input, { ...init, headers });
   };
   const sb = createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: false }, global: { fetch: memberFetch } });
@@ -221,6 +222,9 @@ function setGw(t) {
   $('gwbar').hidden = !t;
   $('gwopen').hidden = !!t;
   $('gwform').hidden = true;
+  // Ob dieses Gerät den Wartungsplaner öffnen darf, entscheidet nur die Datenbank.
+  $('wartung').hidden = true;
+  if (t) api.wartung().then((ja) => { if (token === t) $('wartung').hidden = !ja; }).catch(() => { /* offline: kein Button */ });
   render();
 }
 
@@ -263,8 +267,6 @@ async function openApp() {
     try { if (!(await api.check(token))) token = null; } catch { /* offline: Token behalten */ }
   }
   setGw(token);
-  // Ob dieses Gerät den Wartungsplaner öffnen darf, entscheidet nur die Datenbank.
-  api.wartung().then((ja) => { $('wartung').hidden = !ja; }).catch(() => { /* offline: kein Button */ });
   await reload();
   api.subscribe(reloadSoon);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
