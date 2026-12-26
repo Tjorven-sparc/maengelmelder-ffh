@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wartungsplaner</title>
+<meta name="theme-color" content="#c8102e">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a href="../" aria-label="Zurück zum Mängelmelder">←</a>
+  <h1>Wartungsplaner</h1>
+  <p id="heute"></p>
+</header>
+
+<p id="demo" class="demo" hidden>Testbetrieb: Beispieldaten, nur auf diesem Gerät gespeichert</p>
+
+<main>
+  <div id="hinweis">
+    <p id="hinweisText" role="status">Lade …</p>
+    <button type="button" id="nochmal" class="gross" hidden>Noch einmal versuchen</button>
+  </div>
+  <div id="inhalt" hidden>
+    <div id="filter" class="filter" role="group" aria-label="Fahrzeug oder Bereich"></div>
+    <div id="liste" aria-live="polite"></div>
+  </div>
+</main>
+
+<div id="unten" class="unten" hidden><div>
+  <button type="button" id="neu" class="gross">+ Eintragen</button>
+  <button type="button" id="pdf" class="gross hell">PDF</button>
+</div></div>
+
+<dialog id="neuDialog" aria-labelledby="neuTitel">
+  <form id="neuForm">
+    <h2 id="neuTitel">Neuer Termin</h2>
+    <label>Was ist zu tun?
+      <input name="titel" required maxlength="80" autocomplete="off" placeholder="z. B. Pumpe Probelauf">
+    </label>
+    <fieldset>
+      <legend>Wo?</legend>
+      <div class="wahl" id="neuBereiche"></div>
+    </fieldset>
+    <label>Wann fällig?
+      <input name="faellig" type="date" required>
+    </label>
+    <div class="paar">
+      <label>Wie oft?
+        <select name="intervall" id="neuIntervall"></select>
+      </label>
+      <label>Tage vorher erinnern
+        <input name="tageVorher" type="number" inputmode="numeric" min="0" max="365" required>
+      </label>
+    </div>
+    <p class="fehler" role="alert"></p>
+    <button type="submit" class="gross">Speichern</button>
+    <button type="button" class="zurueck">Abbrechen</button>
+  </form>
+</dialog>
+
+<dialog id="fertigDialog" aria-labelledby="fertigTitel">
+  <form id="fertigForm">
+    <h2 id="fertigTitel"></h2>
+    <p id="fertigInfo"></p>
+    <fieldset>
+      <legend>Ergebnis</legend>
+      <div class="wahl">
+        <label><input type="radio" name="ergebnis" value="In Ordnung" required>In Ordnung</label>
+        <label><input type="radio" name="ergebnis" value="Mangel">Mangel</label>
+      </div>
+    </fieldset>
+    <label>Bemerkung (freiwillig)
+      <textarea name="bemerkung" rows="2" maxlength="500"></textarea>
+    </label>
+    <label>Name des Prüfers
+      <input name="pruefer" required maxlength="60" autocomplete="name">
+    </label>
+    <div class="paar">
+      <label>Geprüft am
+        <input name="datum" type="date" required>
+      </label>
+      <label id="naechsterFeld">Nächster Termin
+        <input name="naechster" type="date">
+      </label>
+    </div>
+    <p class="fehler" role="alert"></p>
+    <button type="submit" class="gross">Erledigt</button>
+    <button type="button" class="zurueck">Abbrechen</button>
+  </form>
+</dialog>
+
+<dialog id="pdfDialog" aria-labelledby="pdfTitel">
+  <h2 id="pdfTitel">Als PDF speichern</h2>
+  <button type="button" id="pdfAlles" class="gross"></button>
+  <h3>Oder eine einzelne Prüfung</h3>
+  <ul id="pdfEinzeln"></ul>
+  <p id="pdfLeer">Noch keine Prüfung abgehakt.</p>
+  <button type="button" class="zurueck">Schließen</button>
+</dialog>
+
+<script src="config.js"></script>
+<script src="speicher.js"></script>
+<script src="app.js"></script>
+<script src="lib/jspdf.js"></script>
+<script src="lib/autotable.js"></script>
+<script src="pdf.js"></script>
+</body>
+</html>

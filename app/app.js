@@ -26,6 +26,7 @@ async function supabaseApi() {
     demo: false,
     async register(name) { const { data, error } = await sb.rpc('member_register', { p_name: name }); fail(error); return data; },
     async memberCheck() { const { data, error } = await sb.rpc('member_ok'); fail(error); return !!data; },
+    async wartung() { const { data, error } = await sb.rpc('wartung_button'); fail(error); return !!data; },
     async list() {
       const cutoff = new Date(Date.now() - CFG.erledigtAusblendenNachTagen * 864e5).toISOString();
       const { data, error } = await sb.from('reports').select('*')
@@ -75,6 +76,7 @@ function demoApi() {
     demo: true,
     async register(name) { return name.trim().toLowerCase() === 'max könig' ? { token: 'demo-member', name: 'Max König' } : null; },
     async memberCheck() { return member === 'demo-member'; },
+    async wartung() { return false; },
     async list() {
       const cutoff = now - CFG.erledigtAusblendenNachTagen * 864e5;
       return load().filter((r) => r.status !== 'Erledigt' || Date.parse(r.done_at) > cutoff)
@@ -261,6 +263,8 @@ async function openApp() {
     try { if (!(await api.check(token))) token = null; } catch { /* offline: Token behalten */ }
   }
   setGw(token);
+  // Ob dieses Gerät den Wartungsplaner öffnen darf, entscheidet nur die Datenbank.
+  api.wartung().then((ja) => { $('wartung').hidden = !ja; }).catch(() => { /* offline: kein Button */ });
   await reload();
   api.subscribe(reloadSoon);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
