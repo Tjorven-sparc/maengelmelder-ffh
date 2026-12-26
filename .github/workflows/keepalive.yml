@@ -1,11 +1,11 @@
 # Hält das kostenlose Supabase-Projekt wach. Supabase pausiert Free-Projekte nach 7 Tagen ohne Nutzung.
-# Läuft alle 3 Tage und fragt einmal die Datenbank ab.
+# Laut Supabase reichen meist ein paar Abfragen pro Tag. Läuft darum 3-mal täglich mit je 3 Abfragen.
 # Benötigte Repository-Variablen (Settings > Secrets and variables > Actions > Variables):
 #   SUPABASE_URL, SUPABASE_ANON_KEY
 name: Supabase wach halten
 on:
   schedule:
-    - cron: '17 6 */3 * *'
+    - cron: '17 5,12,19 * * *'
   workflow_dispatch:
 
 permissions:
@@ -20,10 +20,13 @@ jobs:
           URL: ${{ vars.SUPABASE_URL }}
           KEY: ${{ vars.SUPABASE_ANON_KEY }}
         run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/rest/v1/reports?select=id&limit=1" \
-            -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
-          echo "Antwort: $code"
-          test "$code" = "200"
+          for i in 1 2 3; do
+            code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' "$URL/rest/v1/reports?select=id&limit=1" \
+              -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+            echo "Antwort $i: $code"
+            test "$code" = "200"
+            sleep 5
+          done
       # GitHub schaltet geplante Abläufe nach 60 Tagen ohne Änderungen am Repository ab.
       # Dieser Schritt schaltet den Ablauf jedes Mal wieder ein, damit er nie ausläuft.
       - name: Zeitplan aktiv halten

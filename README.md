@@ -90,7 +90,7 @@ Der anon-Key ist öffentlich und darf in der App stehen. Den `service_role`-Key 
    `SUPABASE_URL` und `SUPABASE_ANON_KEY` (gleiche Werte wie in `config.js`).
 4. Nach jedem Push auf `main` ist die App unter `https://BENUTZER.github.io/REPO/` erreichbar.
 
-Der Ablauf „Supabase wach halten“ fragt alle 3 Tage die Datenbank ab. Ohne ihn pausiert Supabase das kostenlose Projekt nach 7 Tagen ohne Nutzung.
+Der Ablauf „Supabase wach halten“ fragt 3-mal am Tag die Datenbank ab. Ohne ihn pausiert Supabase das kostenlose Projekt nach 7 Tagen ohne Nutzung.
 
 ### 6. Gerätewart-Handy einrichten
 
