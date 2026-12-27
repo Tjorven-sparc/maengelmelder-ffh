@@ -1,7 +1,7 @@
 {
-  "name": "Mängelmelder FF Helse",
-  "short_name": "Mängel FFH",
-  "description": "Mängel melden und den Stand sehen – Freiwillige Feuerwehr Helse",
+  "name": "Feuerwehr Mängelmelder",
+  "short_name": "Mängelmelder",
+  "description": "Mängel melden und den Stand sehen – für Feuerwehren",
   "lang": "de",
   "start_url": "./",
   "scope": "./",
@@ -9,8 +9,8 @@
   "background_color": "#ffffff",
   "theme_color": "#c8102e",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icons/neutral/192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/neutral/512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/neutral/maske.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

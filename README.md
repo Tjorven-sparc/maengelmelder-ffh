@@ -1,6 +1,6 @@
-# Mängelmelder FF Helse
+# Feuerwehr Mängelmelder
 
-Web-App (PWA) für die Freiwillige Feuerwehr Helse: Kameraden melden Mängel, der Gerätewart setzt den Status.
+Web-App (PWA) für Feuerwehren: Kameraden melden Mängel, der Gerätewart setzt den Status.
 Anforderungen: [ANFORDERUNGEN.md](ANFORDERUNGEN.md)
 
 ## Aufbau
@@ -8,7 +8,7 @@ Anforderungen: [ANFORDERUNGEN.md](ANFORDERUNGEN.md)
 | Ordner / Datei | Inhalt |
 |---|---|
 | `app/` | Die App (HTML, CSS, JavaScript). Wird so wie sie ist ins Internet gestellt. |
-| `app/config.js` | Einstellungen: Supabase-Zugang, Push-Schlüssel, Fahrzeuge, Status. |
+| `app/config.js` | Einstellungen: Supabase-Zugang, Push-Schlüssel, Status. |
 | `supabase/schema.sql` | Datenbank, Sicherheitsregeln, Gerätewart-PIN, Foto-Speicher. |
 | `supabase/functions/notify/` | Server-Funktion für Push-Nachrichten an den Gerätewart. |
 | `.github/workflows/` | Veröffentlichen auf GitHub Pages und Supabase wach halten. |
@@ -17,7 +17,7 @@ Technik: kein Build-Schritt. Supabase (kostenlos) für Datenbank, Fotos und Push
 
 ## Lokal testen (Demo-Modus)
 
-Ohne Eintrag in `app/config.js` läuft die App im Demo-Modus mit Beispieldaten. Name im Demo: `Max König`, Gerätewart-PIN im Demo: `123456`.
+Ohne Eintrag in `app/config.js` läuft die App im Demo-Modus mit Beispieldaten. Code im Demo: `musterdorf` oder `neudorf`, Name: `Max König`, Gerätewart-PIN im Demo: `123456`.
 
 ```powershell
 python -m http.server 5173 --bind 127.0.0.1 --directory app
@@ -54,6 +54,7 @@ Dann im Browser `http://localhost:5173` öffnen.
    delete from public.members where wehr_id = public.wehr_von('code') and name_key = public.member_key('Vorname Nachname');
    ```
    Die Namen **nie** in eine Datei im Repository schreiben, es ist öffentlich.
+5. Einladungslink an die Kameraden schicken: Adresse der App mit `?w=code` am Ende, zum Beispiel `https://feuerwehr-maengelmelder.de/?w=code`. Wer die App ohne diesen Link öffnet, gibt den Link oder den Code ein. Registrierte verschicken den Link auch mit dem Knopf **Einladungslink verschicken** unten in der App.
 
 ### 3. Zugangsdaten in die App eintragen
 
@@ -98,6 +99,7 @@ Der Ablauf „Supabase wach halten“ fragt 3-mal am Tag die Datenbank ab. Ohne 
 2. App vom Home-Bildschirm öffnen, unten auf **Gerätewart** tippen, PIN eingeben.
 3. Oben **Push einschalten** tippen und erlauben.
 4. Test: Von einem anderen Handy einen Mangel melden. Die Push-Nachricht muss ankommen.
+5. Oben **Einstellungen** tippen: Wappen, Name unter dem Symbol und Fahrzeuge der eigenen Wehr festlegen.
 
 ## Sicherheit
 

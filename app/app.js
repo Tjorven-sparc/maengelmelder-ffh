@@ -5,6 +5,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const GW_KEY = 'ffh-gw-token';
 const NAME_KEY = 'ffh-name';
 const MEMBER_KEY = 'ffh-member-token';
+const WEHR_KEY = 'ffh-wehr';
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* egal */ } },
@@ -18,15 +19,30 @@ async function supabaseApi() {
   const memberFetch = (input, init = {}) => {
     const headers = new Headers(init.headers);
     if (member && /\/(rest|storage)\/v1\//.test(String(input))) headers.set('x-member-token', member);
-    if (token && /\/rpc\/wartung_button/.test(String(input))) headers.set('x-gw-token', token);
+    if (token && /\/rpc\/wartung_button|\/object\/wappen\//.test(String(input))) headers.set('x-gw-token', token);
     return fetch(input, { ...init, headers });
   };
   const sb = createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: false }, global: { fetch: memberFetch } });
   const fail = (error) => { if (error) throw new Error(error.message || 'Fehler beim Server'); };
   return {
     demo: false,
-    async register(name) { const { data, error } = await sb.rpc('member_register', { p_name: name }); fail(error); return data; },
-    async memberCheck() { const { data, error } = await sb.rpc('member_ok'); fail(error); return !!data; },
+    async register(code, name) { const { data, error } = await sb.rpc('member_register', { p_code: code, p_name: name }); fail(error); return data; },
+    async memberInfo() { const { data, error } = await sb.rpc('member_info'); fail(error); return data; },
+    async wehrInfo(code) { const { data, error } = await sb.rpc('wehr_info', { p_code: code }); fail(error); return data; },
+    // bilder = { 'Dateiname': Blob } für ein neues Wappen, sonst null
+    async wehrSave(token, kurz, bereiche, bilder) {
+      let ordner = null;
+      if (bilder) {
+        ordner = `${wehr.code}/${crypto.randomUUID()}`;
+        await Promise.all(Object.entries(bilder).map(async ([datei, blob]) => {
+          const { error } = await sb.storage.from('wappen').upload(`${ordner}/${datei}`, blob, { contentType: 'image/png', upsert: false });
+          fail(error);
+        }));
+      }
+      const { data, error } = await sb.rpc('gw_wehr_save', { p_token: token, p_kurz: kurz, p_bereiche: bereiche, p_wappen: ordner });
+      fail(error);
+      return data;
+    },
     async wartung() { const { data, error } = await sb.rpc('wartung_button'); fail(error); return !!data; },
     async list() {
       const cutoff = new Date(Date.now() - CFG.erledigtAusblendenNachTagen * 864e5).toISOString();
@@ -39,7 +55,8 @@ async function supabaseApi() {
     async create(r, photo) {
       let photo_path = null;
       if (photo) {
-        photo_path = `${crypto.randomUUID()}.jpg`;
+        if (!wehr) throw new Error('Internet prüfen');
+        photo_path = `${wehr.code}/${crypto.randomUUID()}.jpg`; // jede Wehr hat ihren eigenen Ordner
         const { error } = await sb.storage.from('fotos').upload(photo_path, photo, { contentType: 'image/jpeg', upsert: false });
         fail(error);
       }
@@ -58,7 +75,11 @@ async function supabaseApi() {
 }
 
 function demoApi() {
-  const KEY = 'ffh-demo-reports';
+  const wehren = { musterdorf: 'Freiwillige Feuerwehr Musterdorf', neudorf: 'Freiwillige Feuerwehr Neudorf' };
+  const eigenes = (code) => { try { return JSON.parse(store.get(`ffh-demo-wehr-${code}`)); } catch { return null; } };
+  const info = (code) => (wehren[code] ? { code, wehr: wehren[code], kurz: 'Mängelmelder', bereiche: ['HLF 10', 'MTW', 'Gerätehaus', 'Sonstiges'], wappen: null, ...eigenes(code) } : null);
+  const eigene = () => info(member?.replace('demo-', ''));
+  const key = () => `ffh-demo-reports-${eigene()?.code}`; // jede Wehr hat ihre eigenen Meldungen
   const photos = new Map();
   const now = Date.now();
   const iso = (msAgo) => new Date(now - msAgo).toISOString();
@@ -68,15 +89,26 @@ function demoApi() {
     { id: 'd3', created_at: iso(864e5 * 5), bereich: 'MTW', art: 'beschädigt', dringlichkeit: 'Kann warten', text: 'Sitzbezug Beifahrerseite eingerissen.', name: null, status: 'Gesendet', note: null, done_at: null },
     { id: 'd4', created_at: iso(864e5 * 9), bereich: 'HLF 10', art: 'fehlt', dringlichkeit: 'Bald', text: 'Taschenlampe im Fach G3 fehlt.', name: 'Lena', status: 'Erledigt', note: 'Neue Lampe liegt drin.', done_at: iso(864e5 * 6) },
   ];
-  const load = () => { try { return JSON.parse(store.get(KEY)) || seed; } catch { return seed; } };
-  const save = (rows) => store.set(KEY, JSON.stringify(rows));
+  const start = () => (eigene()?.code === 'musterdorf' ? seed : []);
+  const load = () => { try { return JSON.parse(store.get(key())) || start(); } catch { return start(); } };
+  const save = (rows) => store.set(key(), JSON.stringify(rows));
   let listeners = [];
   const changed = () => listeners.forEach((cb) => cb());
   const TOKEN = 'demo-token';
   return {
     demo: true,
-    async register(name) { return name.trim().toLowerCase() === 'max könig' ? { token: 'demo-member', name: 'Max König' } : null; },
-    async memberCheck() { return member === 'demo-member'; },
+    async register(code, name) { return info(code) && name.trim().toLowerCase() === 'max könig' ? { token: `demo-${code}`, name: 'Max König', ...info(code) } : null; },
+    async memberInfo() { return eigene(); },
+    async wehrInfo(code) { return info(code); },
+    async wehrSave(token, kurz, bereiche, bilder) {
+      let { wappen } = eigene();
+      if (bilder) {
+        const alsText = (blob) => new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(blob); });
+        wappen = { '192.png': await alsText(bilder['192.png']), 'apple.png': await alsText(bilder['apple.png']) };
+      }
+      store.set(`ffh-demo-wehr-${eigene().code}`, JSON.stringify({ kurz, bereiche, wappen }));
+      return eigene();
+    },
     async wartung() { return false; },
     async list() {
       const cutoff = now - CFG.erledigtAusblendenNachTagen * 864e5;
@@ -113,6 +145,8 @@ let api;
 let rows = [];
 let token = store.get(GW_KEY);
 let member = store.get(MEMBER_KEY);
+let wehr = null; // Feuerwehr dieses Geräts: { code, wehr, kurz, bereiche, wappen }
+try { wehr = JSON.parse(store.get(WEHR_KEY)); } catch { /* wird beim Start neu geholt */ }
 let photoBlob = null;
 
 const toast = (msg) => {
@@ -188,7 +222,7 @@ const chipGroup = (el, name, items, checked) => {
 const picked = (name) => document.querySelector(`input[name="${name}"]:checked`)?.value || '';
 
 function resetForm() {
-  chipGroup($('f-bereich'), 'bereich', CFG.bereiche);
+  chipGroup($('f-bereich'), 'bereich', wehr?.bereiche || []);
   chipGroup($('f-art'), 'art', CFG.arten);
   chipGroup($('f-dring'), 'dring', CFG.dringlichkeit, 'Bald');
   $('f-text').value = '';
@@ -222,6 +256,7 @@ function setGw(t) {
   $('gwbar').hidden = !t;
   $('gwopen').hidden = !!t;
   $('gwform').hidden = true;
+  if (!t) wehrFormular(false);
   // Ob dieses Gerät den Wartungsplaner öffnen darf, entscheidet nur die Datenbank.
   $('wartung').hidden = true;
   if (t) api.wartung().then((ja) => { if (token === t) $('wartung').hidden = !ja; }).catch(() => { /* offline: kein Button */ });
@@ -254,12 +289,129 @@ async function enablePush() {
   }
 }
 
+/* ---------- Feuerwehr ---------- */
+
+// Code aus einem Einladungslink (…/?w=code) oder direkt eingetippt. Der Link darf auch mitten in einer Nachricht stehen.
+const codeAus = (text) => (text.match(/[?&]w=([^&#\s]+)/i)?.[1] ?? text.trim()).toLowerCase();
+const linkCode = /[?&]w=/i.test(location.search) ? codeAus(location.search) : '';
+
+const wappenUrl = (w, datei) => {
+  const ort = w?.wappen;
+  if (!ort) return `icons/neutral/${datei}`;
+  if (typeof ort === 'object') return ort[datei]; // Demo-Modus
+  return `${/^https:/.test(ort) ? ort : `${CFG.supabaseUrl}/storage/v1/object/public/wappen/${ort}`}/${datei}`;
+};
+
+// Name und Wappen im Kopf der Seite und für den Startbildschirm
+function zeigeWehr(w) {
+  $('wehrname').textContent = w?.wehr || 'Für Feuerwehren';
+  document.title = w ? `Mängelmelder ${w.wehr}` : 'Feuerwehr Mängelmelder';
+  $('wappen').src = wappenUrl(w, '192.png');
+  document.querySelector('link[rel="apple-touch-icon"]').href = wappenUrl(w, 'apple.png');
+  document.querySelector('meta[name="apple-mobile-web-app-title"]').content = w?.kurz || 'Mängelmelder';
+  manifestFuer(w?.code);
+}
+
+// Beschreibung für „App installieren“. Ändert sie sich, gilt eine frühere Frage des Browsers nicht mehr.
+function manifestFuer(code) {
+  const link = document.querySelector('link[rel="manifest"]');
+  const href = code && CFG.supabaseUrl
+    ? `${CFG.supabaseUrl}/rest/v1/rpc/wehr_manifest?${new URLSearchParams({ p_code: code, p_app: new URL('./', location.href).href, apikey: CFG.supabaseAnonKey })}`
+    : 'manifest.webmanifest';
+  if (link.getAttribute('href') === href) return;
+  link.href = href;
+  installFrage = null;
+  installZeigen();
+}
+
+function setWehr(w) {
+  const vorher = String(wehr?.bereiche);
+  wehr = w && { code: w.code, wehr: w.wehr, kurz: w.kurz, bereiche: w.bereiche, wappen: w.wappen };
+  store.set(WEHR_KEY, wehr && JSON.stringify(wehr));
+  zeigeWehr(wehr);
+  $('einladen').hidden = !wehr;
+  if (String(wehr?.bereiche) !== vorher) chipGroup($('f-bereich'), 'bereich', wehr?.bereiche || []);
+}
+
+/* ---------- Einladen und installieren ---------- */
+
+let installFrage = null; // Frage „App installieren?“ des Browsers, gibt es nicht auf dem iPhone
+
+function installZeigen() {
+  const android = /android/i.test(navigator.userAgent);
+  $('install').hidden = isStandalone() || !(installFrage || isIos() || android);
+  $('installbtn').hidden = !installFrage;
+  $('installweg').innerHTML = installFrage ? '' : (isIos()
+    ? ['Auf „Teilen“ tippen (Viereck mit Pfeil nach oben). Ist es nicht zu sehen, zuerst auf die drei Punkte tippen.', '„Zum Home-Bildschirm“ wählen und bestätigen.', 'Die App vom Startbildschirm öffnen und erst dort den Namen eingeben.']
+    : ['Im Browser oben rechts auf die drei Punkte tippen.', '„App installieren“ oder „Zum Startbildschirm hinzufügen“ wählen.']
+  ).map((x) => `<li>${x}</li>`).join('');
+}
+
+async function einladen() {
+  const url = new URL(`./?w=${wehr.code}`, location.href).href;
+  const text = `Mängelmelder ${wehr.wehr}: Link antippen, App ablegen und Vor- und Nachnamen eingeben.`;
+  // Handy: Teilen-Menü mit WhatsApp und Co. PC: Link kopieren
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ text, url }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  try {
+    await navigator.clipboard.writeText(`${text} ${url}`);
+    toast('Einladung kopiert. Jetzt zum Beispiel in WhatsApp einfügen.');
+  } catch { prompt('Diesen Link kopieren und verschicken:', url); }
+}
+
+/* ---------- Einstellungen der Feuerwehr ---------- */
+
+let wappenBilder = null;
+
+// Wappen in allen Größen, die Handys brauchen. anteil = wie viel vom Bild das Wappen füllt, damit runde Symbole nichts abschneiden
+async function wappenAus(file) {
+  const img = new Image();
+  img.src = URL.createObjectURL(file);
+  try {
+    await img.decode();
+    const b = img.naturalWidth || 512;
+    const h = img.naturalHeight || 512;
+    const bild = (groesse, anteil, weiss) => new Promise((ok, no) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = groesse;
+      const x = c.getContext('2d');
+      if (weiss) { x.fillStyle = '#fff'; x.fillRect(0, 0, groesse, groesse); }
+      const k = (groesse * anteil) / Math.max(b, h);
+      x.imageSmoothingQuality = 'high';
+      x.drawImage(img, (groesse - b * k) / 2, (groesse - h * k) / 2, b * k, h * k);
+      c.toBlob((blob) => (blob ? ok(blob) : no(new Error('Bild geht nicht'))), 'image/png');
+    });
+    return { '192.png': await bild(192, 1), '512.png': await bild(512, 1), 'maske.png': await bild(512, 0.64, true), 'apple.png': await bild(180, 0.88, true) };
+  } finally { URL.revokeObjectURL(img.src); }
+}
+
+function wappenVorschau(bilder) {
+  wappenBilder = bilder;
+  const img = $('w-bild');
+  if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+  img.src = bilder ? URL.createObjectURL(bilder['apple.png']) : wappenUrl(wehr, 'apple.png');
+}
+
+function wehrFormular(auf) {
+  $('wehrform').hidden = !auf;
+  if (!auf) return;
+  $('w-datei').value = '';
+  $('w-err').textContent = '';
+  $('w-kurz').value = $('w-bildname').textContent = wehr.kurz;
+  $('w-bereiche').value = wehr.bereiche.join('\n');
+  wappenVorschau(null);
+  $('wehrform').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 /* ---------- Name registrieren ---------- */
 
 function setMember(t) {
   member = t; store.set(MEMBER_KEY, t);
   $('gate').hidden = !!t;
   $('app').hidden = !t;
+  // Neu dabei: Installieren steht oben. Schon registriert: unten, damit es nicht stört
+  (t ? document.querySelector('footer') : $('gate'))[t ? 'append' : 'prepend']($('install'));
 }
 
 async function openApp() {
@@ -275,17 +427,27 @@ async function openApp() {
 /* ---------- Start ---------- */
 
 {
-  resetForm();
   setMember(member);
+  setWehr(member ? wehr : null);
+  if (linkCode) manifestFuer(linkCode);
+  resetForm();
+  $('gatecode').value = linkCode;
+  $('gatecodefeld').hidden = !!linkCode;
 
   $('gateform').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = $('gatesend'); btn.disabled = true;
     $('gateerr').textContent = '';
     try {
-      const m = await api.register($('gatename').value);
-      if (!m) { $('gateerr').textContent = 'Ungültiger Name'; return; }
+      const m = await api.register(codeAus($('gatecode').value), $('gatename').value);
+      if (!m) {
+        $('gateerr').textContent = 'Code oder Name ist nicht hinterlegt.';
+        $('gatecodefeld').hidden = false;
+        return;
+      }
+      if (wehr?.code !== m.code) { token = null; store.set(GW_KEY, null); } // andere Wehr, andere Gerätewart-PIN
       setMember(m.token);
+      setWehr(m);
       store.set(NAME_KEY, m.name);
       resetForm();
       await openApp();
@@ -375,19 +537,47 @@ async function openApp() {
   $('logout').addEventListener('click', () => { setGw(null); toast('Abgemeldet.'); });
   $('pushbtn').addEventListener('click', enablePush);
 
-  // Installations-Hinweis
-  let deferred;
-  addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault(); deferred = e;
-    const p = $('install');
-    p.innerHTML = '<button type="button" class="ghost" id="installbtn">App auf dem Startbildschirm ablegen</button>';
-    p.hidden = false;
-    $('installbtn').addEventListener('click', async () => { deferred.prompt(); await deferred.userChoice; p.hidden = true; });
+  $('wehrbtn').addEventListener('click', () => { if (wehr) wehrFormular($('wehrform').hidden); });
+  $('w-cancel').addEventListener('click', () => wehrFormular(false));
+  $('w-kurz').addEventListener('input', () => { $('w-bildname').textContent = $('w-kurz').value; });
+  $('w-datei').addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    $('w-err').textContent = '';
+    try { wappenVorschau(await wappenAus(f)); } catch { $('w-err').textContent = 'Das Bild konnte nicht gelesen werden. Bitte ein PNG oder JPG nehmen.'; }
   });
-  if (isIos() && !isStandalone()) {
-    $('install').textContent = 'Tipp: Unten auf „Teilen“ tippen und „Zum Home-Bildschirm“ wählen. Dann ist die App wie eine normale App da.';
-    $('install').hidden = false;
-  }
+  $('wehrform').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const kurz = $('w-kurz').value.trim();
+    const bereiche = [...new Set($('w-bereiche').value.split('\n').map((x) => x.trim()).filter(Boolean))];
+    const err = kurz.length < 2 ? 'Bitte einen Namen für das Symbol eingeben.' : !bereiche.length ? 'Bitte mindestens ein Fahrzeug oder einen Bereich eintragen.' : '';
+    $('w-err').textContent = err;
+    if (err) return;
+    const btn = $('w-send'); btn.disabled = true;
+    try {
+      setWehr(await api.wehrSave(token, kurz, bereiche, wappenBilder));
+      wehrFormular(false);
+      toast('Gespeichert.');
+    } catch (ex) {
+      if (/angemeldet/i.test(ex.message)) { setGw(null); toast('Bitte als Gerätewart neu anmelden.'); } else $('w-err').textContent = 'Speichern hat nicht geklappt. (' + ex.message + ')';
+    } finally { btn.disabled = false; }
+  });
+  $('wappen').addEventListener('error', () => { if (!$('wappen').src.endsWith('/icons/neutral/192.png')) $('wappen').src = 'icons/neutral/192.png'; });
+
+  $('einladen').addEventListener('click', einladen);
+
+  // Installieren
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installFrage = e; installZeigen(); });
+  addEventListener('appinstalled', () => { installFrage = null; $('install').hidden = true; toast('Die App ist installiert.'); });
+  $('installbtn').addEventListener('click', async () => {
+    const frage = installFrage;
+    if (!frage) return;
+    installFrage = null; // der Browser erlaubt jede Frage nur einmal
+    frage.prompt();
+    await frage.userChoice;
+    installZeigen();
+  });
+  installZeigen();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
@@ -400,8 +590,25 @@ async function openApp() {
     $('demo').hidden = !api.demo;
     $('gatesend').disabled = false;
     if (member) {
-      try { if (!(await api.memberCheck())) setMember(null); } catch { /* offline: Registrierung behalten */ }
+      try {
+        const info = await api.memberInfo();
+        if (!info) setMember(null);
+        setWehr(info);
+      } catch { /* offline: Registrierung behalten */ }
     }
-    if (member) await openApp();
+    if (member && wehr && linkCode && linkCode !== wehr.code) {
+      // Einladung einer anderen Feuerwehr: erst nach dem Registrieren wechseln
+      $('gatewechsel').innerHTML = `Dieses Gerät ist bei „${esc(wehr.wehr)}“ angemeldet. Hier kannst du zu einer anderen Feuerwehr wechseln. <a href="./">Nicht wechseln</a>`;
+      $('gatewechsel').hidden = $('gate').hidden = false;
+      $('app').hidden = $('einladen').hidden = true;
+    } else if (member) await openApp();
+    if (linkCode && !$('gate').hidden) {
+      // Schon vor dem Registrieren zeigen, zu welcher Wehr die Einladung gehört
+      try {
+        const info = await api.wehrInfo(linkCode);
+        if ($('gate').hidden) { /* inzwischen registriert */ } else if (info) zeigeWehr(info);
+        else { zeigeWehr(wehr); $('gateerr').textContent = 'Diesen Einladungslink gibt es nicht.'; $('gatecodefeld').hidden = false; }
+      } catch { /* offline */ }
+    }
   }
 }

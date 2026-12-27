@@ -11,6 +11,12 @@ create table if not exists public.wehren (
   id         uuid primary key default gen_random_uuid(),
   code       text not null unique check (code ~ '^[a-z0-9][a-z0-9-]{1,29}$'),
   name       text not null check (char_length(btrim(name)) between 3 and 80),
+  -- Name unter dem Symbol auf dem Startbildschirm
+  kurz       text not null default 'Mängelmelder' check (char_length(btrim(kurz)) between 2 and 15),
+  -- Fahrzeuge und Bereiche zur Auswahl beim Melden
+  bereiche   text[] not null default array['Fahrzeug', 'Gerätehaus', 'Sonstiges'],
+  -- Ordner mit 192.png, 512.png, maske.png und apple.png: "code/uuid" im Speicher "wappen" oder eine ganze Adresse. Leer = neutrales Symbol
+  wappen     text,
   created_at timestamptz not null default now()
 );
 alter table public.wehren enable row level security;
@@ -25,7 +31,8 @@ begin
     where table_schema = 'public' and table_name = 'members' and column_name = 'wehr_id'
   ) then return; end if;
 
-  insert into public.wehren (code, name) values ('helse', 'Freiwillige Feuerwehr Helse') returning id into w;
+  insert into public.wehren (code, name, kurz, bereiche, wappen) values ('helse', 'Freiwillige Feuerwehr Helse', 'Mängel FFH',
+    array['HLF 10', 'MTW', 'Gerätehaus', 'Sonstiges'], 'https://feuerwehr-maengelmelder.de/icons/helse') returning id into w;
 
   alter table public.members add column wehr_id uuid references public.wehren (id) on delete cascade;
   update public.members set wehr_id = w;
@@ -73,6 +80,31 @@ begin
   return w;
 end $$;
 revoke execute on function public.wehr_von(text) from public, anon, authenticated;
+
+-- Was die App über eine Wehr wissen darf. Das ist öffentlich: Name, Wappen und Bereiche sieht jeder, der den Code kennt.
+create or replace function public.wehr_info(p_code text) returns jsonb
+language sql security definer stable set search_path = public as $$
+  select jsonb_build_object('code', code, 'wehr', name, 'kurz', kurz, 'bereiche', bereiche, 'wappen', wappen)
+  from wehren where code = lower(btrim(p_code));
+$$;
+
+-- Beschreibung für den Startbildschirm (Web-App-Manifest) mit Name und Wappen der Wehr. p_app = Adresse der App.
+create or replace function public.wehr_manifest(p_code text, p_app text) returns json
+language sql security definer stable set search_path = public as $$
+  select json_build_object(
+    'id', p_app || '?w=' || code, 'start_url', p_app || '?w=' || code, 'scope', p_app,
+    'name', 'Mängelmelder ' || name, 'short_name', kurz, 'lang', 'de',
+    'display', 'standalone', 'background_color', '#ffffff', 'theme_color', '#c8102e',
+    'icons', json_build_array(
+      json_build_object('src', o || '192.png', 'sizes', '192x192', 'type', 'image/png'),
+      json_build_object('src', o || '512.png', 'sizes', '512x512', 'type', 'image/png'),
+      json_build_object('src', o || 'maske.png', 'sizes', '512x512', 'type', 'image/png', 'purpose', 'maskable')))
+  from (select *, case when wappen is null then p_app || 'icons/neutral/' when wappen like 'https://%' then wappen || '/'
+    else '/storage/v1/object/public/wappen/' || wappen || '/' end as o from wehren) w
+  where code = lower(btrim(p_code)) and p_app ~ '^https?://[^?#]+/$';
+$$;
+revoke execute on function public.wehr_info(text), public.wehr_manifest(text, text) from public;
+grant execute on function public.wehr_info(text), public.wehr_manifest(text, text) to anon, authenticated;
 
 -- ---------- Erlaubte Namen ----------
 -- Nur wer hier steht, kommt in die App. Die Namen gehören NUR in die Datenbank, nie in diese Datei
@@ -130,7 +162,7 @@ begin
   end if;
   delete from member_failed where at < now() - interval '1 day';
   insert into member_sessions (member_id) values (m.id) returning token into t;
-  return jsonb_build_object('token', t, 'name', m.name, 'code', w.code, 'wehr', w.name);
+  return wehr_info(w.code) || jsonb_build_object('token', t, 'name', m.name);
 end $$;
 
 -- Zu welcher Wehr gehört das Gerät? null, wenn es nicht registriert ist.
@@ -146,10 +178,10 @@ language sql security definer stable set search_path = public as $$
   select member_wehr() is not null;
 $$;
 
--- Code und Name der eigenen Wehr, oder null, wenn das Gerät nicht registriert ist.
+-- Angaben zur eigenen Wehr, oder null, wenn das Gerät nicht registriert ist.
 create or replace function public.member_info() returns jsonb
 language sql security definer stable set search_path = public as $$
-  select jsonb_build_object('code', code, 'wehr', name) from wehren where id = member_wehr();
+  select wehr_info(code) from wehren where id = member_wehr();
 $$;
 
 revoke execute on function public.member_key(text), public.member_register(text, text), public.member_wehr(),
@@ -315,7 +347,38 @@ begin
   on conflict (endpoint) do update set sub = excluded.sub, wehr_id = excluded.wehr_id;
 end $$;
 
+-- Code der Wehr, wenn dieses Gerät gerade als Gerätewart angemeldet ist (Header x-gw-token), sonst null.
+create or replace function public.gw_code() returns text
+language plpgsql security definer stable set search_path = public as $$
+declare t text := nullif(current_setting('request.headers', true), '')::json ->> 'x-gw-token';
+begin
+  if t is null or t !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then return null; end if;
+  return (select code from wehren where id = gw_wehr(t::uuid));
+end $$;
+
+-- Einstellungen der eigenen Wehr. p_wappen = neuer Ordner im Speicher "wappen", null lässt das Wappen, wie es ist.
+create or replace function public.gw_wehr_save(p_token uuid, p_kurz text, p_bereiche text[], p_wappen text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare w uuid := gw_wehr(p_token); c text; b text[];
+begin
+  if w is null then raise exception 'Nicht angemeldet'; end if;
+  select code into c from wehren where id = w;
+  if char_length(btrim(coalesce(p_kurz, ''))) not between 2 and 15 then
+    raise exception 'Der Name unter dem Symbol muss 2 bis 15 Zeichen haben.';
+  end if;
+  select array_agg(x order by n) into b from (
+    select btrim(x) x, min(n) n from unnest(p_bereiche) with ordinality u(x, n) where btrim(x) <> '' group by btrim(x)) s;
+  if coalesce(cardinality(b), 0) not between 1 and 20 or exists (select 1 from unnest(b) x where char_length(x) > 40) then
+    raise exception 'Bitte 1 bis 20 Fahrzeuge oder Bereiche angeben, jeweils höchstens 40 Zeichen.';
+  end if;
+  if p_wappen is not null and p_wappen !~ ('^' || c || '/[0-9a-f-]{36}$') then raise exception 'Ungültiges Wappen'; end if;
+  update wehren set kurz = btrim(p_kurz), bereiche = b, wappen = coalesce(p_wappen, wappen) where id = w;
+  return wehr_info(c);
+end $$;
+
 -- Rechte: Funktionen sind sonst für alle aufrufbar.
+revoke execute on function public.gw_code(), public.gw_wehr_save(uuid, text, text[], text) from public;
+grant execute on function public.gw_code(), public.gw_wehr_save(uuid, text, text[], text) to anon, authenticated;
 revoke execute on function public.gw_set_pin(text, text), public.wehr_add(text, text, text), public.gw_wehr(uuid)
   from public, anon, authenticated;
 revoke execute on function public.gw_login(text), public.gw_check(uuid), public.gw_update(uuid, uuid, text, text),
@@ -334,3 +397,15 @@ drop policy if exists "fotos hochladen" on storage.objects;
 create policy "fotos hochladen" on storage.objects for insert to anon, authenticated
   with check (bucket_id = 'fotos' and split_part(name, '/', 1) = (select public.member_info() ->> 'code')
     and split_part(name, '/', 2) ~ '^[0-9a-f-]{36}\.jpg$' and split_part(name, '/', 3) = '');
+
+-- ---------- Wappen ----------
+-- Öffentlicher Speicher, max. 1 MB pro Bild, nur PNG. Nur der angemeldete Gerätewart lädt hoch, nur in den Ordner seiner Wehr: code/uuid/192.png
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('wappen', 'wappen', true, 1048576, array['image/png'])
+on conflict (id) do nothing;
+
+drop policy if exists "wappen hochladen" on storage.objects;
+create policy "wappen hochladen" on storage.objects for insert to anon, authenticated
+  with check (bucket_id = 'wappen' and split_part(name, '/', 1) = (select public.gw_code())
+    and split_part(name, '/', 2) ~ '^[0-9a-f-]{36}$' and split_part(name, '/', 3) in ('192.png', '512.png', 'maske.png', 'apple.png')
+    and split_part(name, '/', 4) = '');

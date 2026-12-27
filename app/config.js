@@ -8,8 +8,6 @@ export const CFG = {
   // Öffentlicher VAPID-Schlüssel für Push-Nachrichten (siehe README.md)
   vapidPublicKey: 'BKXhpxzK06Y4UhPEwQvsZwNfmExeVjl1514UnPl4za3DUkwxVG5qDu3v3ZG8jv967E-aGqoFlCZaI0swhd0HSv0',
 
-  wehr: 'FF Helse',
-  bereiche: ['HLF 10', 'MTW', 'Gerätehaus', 'Sonstiges'],
   arten: ['defekt', 'beschädigt', 'fehlt'],
   dringlichkeit: ['Kann warten', 'Bald', 'Sofort'],
   status: ['Gesendet', 'Gesehen', 'In Bearbeitung', 'Teile bestellt', 'Erledigt'],

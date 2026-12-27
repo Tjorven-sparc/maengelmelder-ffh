@@ -3,36 +3,47 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Mängelmelder FF Helse</title>
+<title>Feuerwehr Mängelmelder</title>
 <meta name="theme-color" content="#c8102e">
-<meta name="description" content="Mängel melden und den Stand sehen – Freiwillige Feuerwehr Helse">
+<meta name="description" content="Mängel melden und den Stand sehen – für Feuerwehren">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/favicon-64.png" type="image/png">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/neutral/64.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/neutral/apple.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Mängel FFH">
+<meta name="apple-mobile-web-app-title" content="Mängelmelder">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <img src="icons/logo-160.png" alt="Wappen FF Helse" width="56" height="56">
+  <img id="wappen" src="icons/neutral/192.png" alt="" width="56" height="56">
   <div>
     <h1>Mängelmelder</h1>
-    <p>Freiwillige Feuerwehr Helse</p>
+    <p id="wehrname">Für Feuerwehren</p>
   </div>
 </header>
 
-<div id="demo" class="banner" hidden>Demo-Modus: Beispieldaten, nur auf diesem Gerät. Name zum Testen: Max König. Gerätewart-PIN zum Testen: 123456</div>
+<div id="demo" class="banner" hidden>Demo-Modus: Beispieldaten, nur auf diesem Gerät. Code zum Testen: musterdorf oder neudorf. Name: Max König. Gerätewart-PIN zum Testen: 123456</div>
 <div id="gwbar" class="gwbar" hidden>
   <strong>Gerätewart-Modus</strong>
+  <button type="button" id="wehrbtn" class="ghost">Einstellungen</button>
   <button type="button" id="pushbtn" class="ghost">Push einschalten</button>
   <button type="button" id="logout" class="ghost">Abmelden</button>
   <p id="pushinfo" class="pushinfo" hidden></p>
 </div>
 
 <section id="gate" class="gate" hidden>
+  <div id="install" class="install" hidden>
+    <b>App auf dem Startbildschirm ablegen</b>
+    <button type="button" id="installbtn" class="big" hidden>App installieren</button>
+    <ol id="installweg"></ol>
+  </div>
   <form id="gateform" class="panel" novalidate>
     <h2>Name registrieren</h2>
+    <p id="gatewechsel" hidden></p>
+    <div id="gatecodefeld">
+      <label for="gatecode">Einladungslink oder Code deiner Feuerwehr</label>
+      <input type="text" id="gatecode" maxlength="300" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
     <label for="gatename">Vor- und Nachname</label>
     <input type="text" id="gatename" maxlength="60" autocomplete="name">
     <p id="gateerr" class="err" role="alert"></p>
@@ -44,6 +55,22 @@
   <button type="button" id="openform" class="big">+ Mangel melden</button>
 
   <a href="wartung/" id="wartung" class="big dark" hidden>Wartungsplaner</a>
+
+  <form id="wehrform" class="panel" hidden novalidate>
+    <h2>Einstellungen eurer Feuerwehr</h2>
+    <div class="symbol"><img id="w-bild" alt="So sieht das Symbol aus" width="72" height="72"><span id="w-bildname"></span></div>
+    <label for="w-datei" class="fotobtn">Wappen auswählen</label>
+    <input type="file" id="w-datei" accept="image/*" class="vh">
+    <label for="w-kurz">Name unter dem Symbol</label>
+    <input type="text" id="w-kurz" maxlength="15" autocomplete="off">
+    <label for="w-bereiche">Fahrzeuge und Bereiche, eins pro Zeile</label>
+    <textarea id="w-bereiche" rows="6"></textarea>
+    <p id="w-err" class="err" role="alert"></p>
+    <div class="row">
+      <button type="submit" id="w-send" class="big">Speichern</button>
+      <button type="button" id="w-cancel" class="ghost">Abbrechen</button>
+    </div>
+  </form>
 
   <form id="form" class="panel" hidden novalidate>
     <h2>Neuer Mangel</h2>
@@ -89,6 +116,7 @@
 </main>
 
 <footer>
+  <button type="button" id="einladen" class="ghost" hidden>Einladungslink verschicken</button>
   <button type="button" id="gwopen" class="link" hidden>Gerätewart</button>
   <form id="gwform" class="gwform" hidden novalidate>
     <label for="gwpin">PIN des Gerätewarts</label>
@@ -98,7 +126,6 @@
     </div>
     <p id="gwerr" class="err" role="alert"></p>
   </form>
-  <p id="install" class="install" hidden></p>
 </footer>
 
 <div id="toast" class="toast" role="status" hidden></div>
