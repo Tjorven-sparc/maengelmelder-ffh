@@ -148,6 +148,7 @@ let member = store.get(MEMBER_KEY);
 let wehr = null; // Feuerwehr dieses Geräts: { code, wehr, kurz, bereiche, wappen }
 try { wehr = JSON.parse(store.get(WEHR_KEY)); } catch { /* wird beim Start neu geholt */ }
 let photoBlob = null;
+let fotoLaedt = null; // läuft, solange ein ausgewähltes Foto noch verkleinert wird
 
 const toast = (msg) => {
   const t = $('toast'); t.textContent = msg; t.hidden = false;
@@ -233,6 +234,7 @@ function resetForm() {
 
 function setPhoto(blob) {
   photoBlob = blob;
+  fotoLaedt = null;
   const p = $('f-preview');
   const img = p.querySelector('img');
   if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
@@ -463,10 +465,16 @@ async function openApp() {
   });
   $('f-cancel').addEventListener('click', () => { $('form').hidden = true; $('openform').hidden = false; resetForm(); });
 
-  $('f-foto').addEventListener('change', async (e) => {
+  $('f-foto').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    try { setPhoto(await shrink(f)); } catch { $('f-err').textContent = 'Das Foto konnte nicht gelesen werden.'; }
+    setPhoto(null);
+    $('f-err').textContent = '';
+    // Wird das Foto inzwischen entfernt oder ersetzt, zählt dieses hier nicht mehr
+    const dieses = shrink(f)
+      .then((blob) => { if (fotoLaedt === dieses) setPhoto(blob); })
+      .catch(() => { if (fotoLaedt === dieses) { fotoLaedt = null; $('f-err').textContent = 'Das Foto konnte nicht gelesen werden.'; } });
+    fotoLaedt = dieses;
   });
   $('f-fotoweg').addEventListener('click', () => setPhoto(null));
 
@@ -483,6 +491,10 @@ async function openApp() {
     if (err) return;
     const btn = $('f-send'); btn.disabled = true; btn.textContent = 'Wird gesendet …';
     try {
+      if (fotoLaedt) {
+        await fotoLaedt;
+        if (!photoBlob) return; // Foto nicht lesbar oder abgebrochen, Hinweis steht im Formular
+      }
       await api.create(r, photoBlob);
       store.set(NAME_KEY, r.name);
       $('form').hidden = true; $('openform').hidden = false;
