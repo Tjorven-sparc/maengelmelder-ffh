@@ -6,6 +6,7 @@ const GW_KEY = 'ffh-gw-token';
 const NAME_KEY = 'ffh-name';
 const MEMBER_KEY = 'ffh-member-token';
 const WEHR_KEY = 'ffh-wehr';
+const KONTEN_KEY = 'ffh-konten';
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* egal */ } },
@@ -152,6 +153,9 @@ let token = store.get(GW_KEY);
 let member = store.get(MEMBER_KEY);
 let wehr = null; // Feuerwehr dieses Geräts: { code, wehr, kurz, bereiche, wappen }
 try { wehr = JSON.parse(store.get(WEHR_KEY)); } catch { /* wird beim Start neu geholt */ }
+// Weitere Accounts auf diesem Gerät: [{ member, token, name, wehr }]. Der aktive steht in den Schlüsseln oben.
+let konten = [];
+try { konten = JSON.parse(store.get(KONTEN_KEY)) || []; } catch { /* keine weiteren */ }
 let photoBlob = null;
 let fotoLaedt = null; // läuft, solange ein ausgewähltes Foto noch verkleinert wird
 
@@ -337,7 +341,46 @@ function setWehr(w) {
   store.set(WEHR_KEY, wehr && JSON.stringify(wehr));
   zeigeWehr(wehr);
   $('einladen').hidden = !wehr;
+  kontenZeigen();
   if (String(wehr?.bereiche) !== vorher) chipGroup($('f-bereich'), 'bereich', wehr?.bereiche || []);
+}
+
+/* ---------- Mehrere Accounts auf einem Gerät ---------- */
+
+const neuerAccount = location.search === '?neu';
+const OHNE_KONTO_KNOPF = ['helse']; // diese Wehren sehen „Zweiten Account hinzufügen“ nicht
+
+const kontenLeiste = document.createElement('nav');
+kontenLeiste.className = 'konten';
+kontenLeiste.setAttribute('aria-label', 'Account wechseln');
+document.querySelector('header').after(kontenLeiste);
+const kontoNeu = document.createElement('button');
+kontoNeu.type = 'button';
+kontoNeu.className = 'link';
+kontoNeu.textContent = 'Zweiten Account hinzufügen';
+$('einladen').after(kontoNeu);
+
+// Legt den aktiven Account zur Seite und holt den mit diesem Code nach vorn, falls es ihn auf dem Gerät schon gibt
+function kontoWechseln(code) {
+  const neu = konten.find((k) => k.wehr.code === code);
+  konten = konten.filter((k) => k !== neu);
+  if (member && wehr) konten.push({ member, token, name: store.get(NAME_KEY), wehr });
+  member = neu?.member ?? null;
+  token = neu?.token ?? null;
+  wehr = neu?.wehr ?? null;
+  store.set(MEMBER_KEY, member);
+  store.set(GW_KEY, token);
+  store.set(NAME_KEY, neu?.name ?? null);
+  store.set(WEHR_KEY, wehr && JSON.stringify(wehr));
+  store.set(KONTEN_KEY, konten.length ? JSON.stringify(konten) : null);
+}
+
+// Die Leiste zum Wechseln gibt es nur, wenn das Gerät mehr als einen Account hat
+function kontenZeigen() {
+  kontenLeiste.hidden = !konten.length;
+  kontenLeiste.innerHTML = [wehr, ...konten.map((k) => k.wehr)].filter(Boolean).sort((a, b) => a.code.localeCompare(b.code))
+    .map((w) => `<button type="button" class="ghost" data-code="${esc(w.code)}"${w.code === wehr?.code ? ' aria-current="true"' : ''}>${esc(w.wehr)}</button>`).join('');
+  kontoNeu.hidden = !wehr || konten.length > 0 || neuerAccount || OHNE_KONTO_KNOPF.includes(wehr.code);
 }
 
 /* ---------- Einladen und installieren ---------- */
@@ -435,6 +478,8 @@ async function openApp() {
 /* ---------- Start ---------- */
 
 {
+  // Link oder Symbol einer Wehr, bei der dieses Gerät schon einen Account hat: gleich dorthin wechseln
+  if (linkCode && wehr?.code !== linkCode && konten.some((k) => k.wehr.code === linkCode)) kontoWechseln(linkCode);
   setMember(member);
   setWehr(member ? wehr : null);
   if (linkCode) manifestFuer(linkCode);
@@ -453,11 +498,12 @@ async function openApp() {
         $('gatecodefeld').hidden = false;
         return;
       }
-      if (wehr?.code !== m.code) { token = null; store.set(GW_KEY, null); } // andere Wehr, andere Gerätewart-PIN
+      if (wehr?.code !== m.code) { kontoWechseln(m.code); token = null; store.set(GW_KEY, null); } // andere Wehr, andere Gerätewart-PIN
       setMember(m.token);
       setWehr(m);
       store.set(NAME_KEY, m.name);
       resetForm();
+      if (neuerAccount) history.replaceState(null, '', './');
       await openApp();
     } catch (ex) {
       $('gateerr').textContent = /Versuche/.test(ex.message) ? ex.message : 'Prüfung hat nicht geklappt. Internet prüfen und nochmal versuchen.';
@@ -585,6 +631,16 @@ async function openApp() {
 
   $('einladen').addEventListener('click', einladen);
 
+  kontenLeiste.addEventListener('click', (e) => {
+    const code = e.target.closest('button')?.dataset.code;
+    if (!code) return;
+    if (code !== wehr?.code) kontoWechseln(code);
+    location.replace('./');
+  });
+  kontoNeu.addEventListener('click', () => { location.href = './?neu'; });
+  // In einem anderen Fenster gewechselt: hier auch
+  addEventListener('storage', (e) => { if (e.key === KONTEN_KEY) location.replace('./'); });
+
   // Installieren
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installFrage = e; installZeigen(); });
   addEventListener('appinstalled', () => { installFrage = null; $('install').hidden = true; toast('Die App ist installiert.'); });
@@ -615,11 +671,11 @@ async function openApp() {
         setWehr(info);
       } catch { /* offline: Registrierung behalten */ }
     }
-    if (member && wehr && linkCode && linkCode !== wehr.code) {
-      // Einladung einer anderen Feuerwehr: erst nach dem Registrieren wechseln
-      $('gatewechsel').innerHTML = `Dieses Gerät ist bei „${esc(wehr.wehr)}“ angemeldet. Hier kannst du zu einer anderen Feuerwehr wechseln. <a href="./">Nicht wechseln</a>`;
+    if (member && wehr && (neuerAccount || (linkCode && linkCode !== wehr.code))) {
+      // Zweiter Account oder Einladung einer anderen Feuerwehr: erst nach dem Registrieren wechseln
+      $('gatewechsel').innerHTML = `Dieses Gerät ist bei „${esc(wehr.wehr)}“ angemeldet. Das bleibt so. Nach dem Bestätigen kannst du oben zwischen beiden wechseln. <a href="./">Abbrechen</a>`;
       $('gatewechsel').hidden = $('gate').hidden = false;
-      $('app').hidden = $('einladen').hidden = true;
+      $('app').hidden = $('einladen').hidden = kontoNeu.hidden = true;
     } else if (member) await openApp();
     if (linkCode && !$('gate').hidden) {
       // Schon vor dem Registrieren zeigen, zu welcher Wehr die Einladung gehört
