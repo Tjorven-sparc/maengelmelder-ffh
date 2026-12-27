@@ -48,6 +48,10 @@ const testbetrieb = {
       : this.stand.eintraege.map((x) => (x.id === e.id ? { ...x, faellig: p.naechster } : x));
     this.sichern();
   },
+  async loeschen(e) {
+    this.stand.eintraege = this.stand.eintraege.filter((x) => x.id !== e.id);
+    this.sichern();
+  },
 };
 
 // ---------- Datenbank (Supabase, siehe supabase/schema.sql) ----------
@@ -121,6 +125,10 @@ const datenbank = {
       p_pruefer: p.pruefer,
       p_naechster: p.naechster || null,
     });
+  },
+
+  async loeschen(e) {
+    await this.anfrage('rpc/termin_loeschen', { p_eintrag: e.id });
   },
 };
 

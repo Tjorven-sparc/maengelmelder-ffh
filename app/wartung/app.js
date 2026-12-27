@@ -116,26 +116,29 @@ async function laden(leise = false) {
   }
 }
 
-// Formular abschicken: Knopf sperren, damit nichts doppelt gespeichert wird, und Fehler im Formular zeigen
-function beimAbschicken(form, tun) {
-  const knopf = form.querySelector('[type=submit]');
+// Speichern oder löschen: Knopf sperren, damit nichts doppelt passiert, und Fehler im Formular zeigen
+async function ausfuehren(form, knopf, tun) {
+  if (knopf.disabled) return;
   const fehler = form.querySelector('.fehler');
-  form.onreset = () => { fehler.textContent = ''; };
-  form.onsubmit = async (ev) => {
+  knopf.disabled = true;
+  fehler.textContent = '';
+  try {
+    await tun();
+  } catch (e) {
+    if (e instanceof Abgemeldet) {
+      form.closest('dialog')?.close();
+      ansicht('hinweis', KEIN_ZUGANG);
+    } else fehler.textContent = e.message;
+  } finally {
+    knopf.disabled = false;
+  }
+}
+
+function beimAbschicken(form, tun) {
+  form.onreset = () => { form.querySelector('.fehler').textContent = ''; };
+  form.onsubmit = (ev) => {
     ev.preventDefault();
-    if (knopf.disabled) return;
-    knopf.disabled = true;
-    fehler.textContent = '';
-    try {
-      await tun();
-    } catch (e) {
-      if (e instanceof Abgemeldet) {
-        form.closest('dialog')?.close();
-        ansicht('hinweis', KEIN_ZUGANG);
-      } else fehler.textContent = e.message;
-    } finally {
-      knopf.disabled = false;
-    }
+    ausfuehren(form, form.querySelector('[type=submit]'), tun);
   };
 }
 
@@ -223,6 +226,16 @@ beimAbschicken(fertigForm, async () => {
   $('fertigDialog').close();
   await laden();
 });
+
+// --- Löschen ---
+$('loeschen').onclick = () => {
+  if (!confirm(`„${offen.titel}“ löschen?\n\nDer Termin ist dann weg. Schon erledigte Prüfungen bleiben erhalten.`)) return;
+  ausfuehren(fertigForm, $('loeschen'), async () => {
+    await speicher.loeschen(offen);
+    $('fertigDialog').close();
+    await laden();
+  });
+};
 
 document.querySelectorAll('.zurueck').forEach((b) => {
   b.onclick = () => b.closest('dialog').close();
