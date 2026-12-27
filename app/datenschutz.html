@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Datenschutz – Testversion Mängelmelder</title>
+<meta name="theme-color" content="#c8102e">
+<link rel="icon" href="icons/neutral/64.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<style>
+  .text h2{font-size:19px;margin:24px 0 6px}
+  .text ul{margin:0;padding-left:22px}
+  .text li{margin:6px 0}
+</style>
+</head>
+<body>
+<header class="top">
+  <img src="icons/neutral/192.png" alt="" width="56" height="56">
+  <div>
+    <h1>Datenschutz</h1>
+    <p>Testversion des Mängelmelders</p>
+  </div>
+</header>
+<main class="text">
+  <p>Das ist eine Testversion. Das Mitmachen ist freiwillig. Hier steht, welche Daten die App speichert und wofür.</p>
+
+  <h2>Ansprechperson</h2>
+  <p>Bei Fragen zu deinen Daten wende dich an die Person, die dir den Einladungslink geschickt hat. Sie sorgt auch dafür, dass deine Testdaten gelöscht werden.</p>
+
+  <h2>Bitte beachten</h2>
+  <p>Trage in der Testversion keine Namen anderer Personen ein. Fotografiere keine Personen, keine fremden Kennzeichen und keine Einsatzstellen.</p>
+
+  <h2>Was gespeichert wird</h2>
+  <ul>
+    <li><b>Dein Name:</b> Nur wer in der Namensliste steht, kommt in die App.</li>
+    <li><b>Die Anmeldung deines Geräts:</b> ein zufälliger Schlüssel mit Datum, damit du deinen Namen nicht jedes Mal eingeben musst.</li>
+    <li><b>Deine Meldungen:</b> Bereich, Art, Dringlichkeit, Text, Datum und, wenn du ihn einträgst, dein Name.</li>
+    <li><b>Fotos:</b> nur wenn du eines zur Meldung hinzufügst.</li>
+    <li><b>Einstellungen:</b> Name, Wappen oder Logo und Bereiche deiner Gruppe. Name und Wappen kann jeder sehen, der den Einladungslink kennt.</li>
+    <li><b>Status und Notizen</b> des Gerätewarts zu einer Meldung.</li>
+    <li><b>Push-Adresse deines Browsers:</b> nur wenn du als Gerätewart Push einschaltest. Das kannst du in den Einstellungen des Handys jederzeit wieder abschalten.</li>
+    <li><b>Zeitpunkt falscher Anmeldeversuche,</b> ohne Namen, zum Schutz vor dem Ausprobieren von Namen und PIN.</li>
+  </ul>
+  <p>Die PIN wird nur als Prüfwert gespeichert, nicht im Klartext. Die App hat keine Werbung und keine Statistik und setzt keine Cookies.</p>
+
+  <h2>Wer die Daten sehen kann</h2>
+  <ul>
+    <li>Meldungen, Namen und Fotos sehen alle, die in derselben Gruppe angemeldet sind. Andere Gruppen sehen sie nicht.</li>
+    <li>Wer die App betreibt, kann zur Wartung auf die Datenbank zugreifen.</li>
+    <li>Ein Foto liegt unter einer langen, zufälligen Adresse. Wer genau diese Adresse kennt, kann es ohne Anmeldung öffnen.</li>
+  </ul>
+
+  <h2>Welche Firmen beteiligt sind</h2>
+  <ul>
+    <li><b>Supabase</b> (USA) betreibt die Datenbank und den Speicher für Fotos. Sie stehen in London, Vereinigtes Königreich.</li>
+    <li><b>GitHub</b> (USA) liefert die Seiten der App aus und speichert dabei aus Sicherheitsgründen die IP-Adresse.</li>
+    <li><b>jsDelivr</b> liefert einen Programmbaustein der App. Dabei wird die IP-Adresse übertragen.</li>
+    <li><b>Der Push-Dienst deines Browsers,</b> zum Beispiel von Google oder Apple, stellt Nachrichten zu, wenn du Push einschaltest.</li>
+  </ul>
+
+  <h2>Was auf deinem Gerät liegt</h2>
+  <p>Dein Name, deine Gruppen, die Anmeldung und eine Kopie der App-Dateien. Ohne das funktioniert die App nicht. Du löschst es, indem du im Browser die Websitedaten dieser Seite löschst.</p>
+
+  <h2>Wie lange die Daten bleiben</h2>
+  <ul>
+    <li><b>Meldungen und ihre Fotos:</b> bis der Gerätewart die Meldung löscht. Erledigte Meldungen werden nach 30 Tagen nur ausgeblendet.</li>
+    <li><b>Name und Anmeldung:</b> bis du aus der Namensliste gelöscht wirst.</li>
+    <li><b>Anmeldung als Gerätewart:</b> gilt 180 Tage.</li>
+  </ul>
+
+  <h2>Deine Rechte</h2>
+  <p>Du kannst fragen, welche Daten über dich gespeichert sind, und sie berichtigen oder löschen lassen. Du kannst den Test jederzeit beenden. Außerdem kannst du dich bei der Datenschutzbehörde deines Bundeslandes beschweren.</p>
+
+  <p>Stand: 27.12.2026</p>
+  <p><a href="./" id="zurueck">Zurück zur App</a></p>
+</main>
+<script>
+  // Zurück zur vorigen Seite, damit der Einladungslink erhalten bleibt
+  document.getElementById('zurueck').addEventListener('click', (e) => { if (history.length > 1) { e.preventDefault(); history.back(); } });
+</script>
+</body>
+</html>

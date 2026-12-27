@@ -316,6 +316,7 @@ const wappenUrl = (w, datei) => {
 // Name und Wappen im Kopf der Seite und für den Startbildschirm
 function zeigeWehr(w) {
   $('wehrname').textContent = w?.wehr || 'Für Feuerwehren';
+  datenschutz.hidden = !w || WIE_BISHER.includes(w.code);
   document.title = w ? `Mängelmelder ${w.wehr}` : 'Feuerwehr Mängelmelder';
   $('wappen').src = wappenUrl(w, '192.png');
   document.querySelector('link[rel="apple-touch-icon"]').href = wappenUrl(w, 'apple.png');
@@ -348,7 +349,7 @@ function setWehr(w) {
 /* ---------- Mehrere Accounts auf einem Gerät ---------- */
 
 const neuerAccount = location.search === '?neu';
-const OHNE_KONTO_KNOPF = ['helse']; // diese Wehren sehen „Zweiten Account hinzufügen“ nicht
+const WIE_BISHER = ['helse']; // diese Wehren sehen „Zweiten Account hinzufügen“ und die Datenschutz-Hinweise zur Testversion nicht
 
 const kontenLeiste = document.createElement('nav');
 kontenLeiste.className = 'konten';
@@ -359,6 +360,9 @@ kontoNeu.type = 'button';
 kontoNeu.className = 'link';
 kontoNeu.textContent = 'Zweiten Account hinzufügen';
 $('einladen').after(kontoNeu);
+const datenschutz = document.createElement('p');
+datenschutz.innerHTML = '<a class="link" href="datenschutz.html">Datenschutz</a>';
+document.querySelector('footer').append(datenschutz);
 
 // Legt den aktiven Account zur Seite und holt den mit diesem Code nach vorn, falls es ihn auf dem Gerät schon gibt
 function kontoWechseln(code) {
@@ -380,7 +384,7 @@ function kontenZeigen() {
   kontenLeiste.hidden = !konten.length;
   kontenLeiste.innerHTML = [wehr, ...konten.map((k) => k.wehr)].filter(Boolean).sort((a, b) => a.code.localeCompare(b.code))
     .map((w) => `<button type="button" class="ghost" data-code="${esc(w.code)}"${w.code === wehr?.code ? ' aria-current="true"' : ''}>${esc(w.wehr)}</button>`).join('');
-  kontoNeu.hidden = !wehr || konten.length > 0 || neuerAccount || OHNE_KONTO_KNOPF.includes(wehr.code);
+  kontoNeu.hidden = !wehr || konten.length > 0 || neuerAccount || WIE_BISHER.includes(wehr.code);
 }
 
 /* ---------- Einladen und installieren ---------- */
