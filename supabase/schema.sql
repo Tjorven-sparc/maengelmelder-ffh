@@ -356,6 +356,12 @@ begin
   return (select code from wehren where id = gw_wehr(t::uuid));
 end $$;
 
+-- Gehört dieses Foto zu einer Meldung der Wehr, bei der das Gerät gerade als Gerätewart angemeldet ist? Für die Regeln am Foto-Speicher.
+create or replace function public.gw_foto(p_name text) returns boolean
+language sql security definer stable set search_path = public as $$
+  select exists (select 1 from reports r join wehren w on w.id = r.wehr_id where r.photo_path = p_name and w.code = gw_code());
+$$;
+
 -- Einstellungen der eigenen Wehr. p_wappen = neuer Ordner im Speicher "wappen". Bei p_wappen und p_name heißt null: nicht ändern.
 drop function if exists public.gw_wehr_save(uuid, text, text[], text);
 create or replace function public.gw_wehr_save(p_token uuid, p_kurz text, p_bereiche text[], p_wappen text, p_name text default null) returns jsonb
@@ -381,6 +387,8 @@ begin
 end $$;
 
 -- Rechte: Funktionen sind sonst für alle aufrufbar.
+revoke execute on function public.gw_foto(text) from public;
+grant execute on function public.gw_foto(text) to anon, authenticated;
 revoke execute on function public.gw_code(), public.gw_wehr_save(uuid, text, text[], text, text) from public;
 grant execute on function public.gw_code(), public.gw_wehr_save(uuid, text, text[], text, text) to anon, authenticated;
 revoke execute on function public.gw_set_pin(text, text), public.wehr_add(text, text, text), public.gw_wehr(uuid)
@@ -401,6 +409,14 @@ drop policy if exists "fotos hochladen" on storage.objects;
 create policy "fotos hochladen" on storage.objects for insert to anon, authenticated
   with check (bucket_id = 'fotos' and split_part(name, '/', 1) = (select public.member_info() ->> 'code')
     and split_part(name, '/', 2) ~ '^[0-9a-f-]{36}\.jpg$' and split_part(name, '/', 3) = '');
+
+-- Der Gerätewart löscht mit einer Meldung auch ihr Foto. Zum Löschen braucht der Speicher beide Regeln.
+drop policy if exists "fotos finden" on storage.objects;
+create policy "fotos finden" on storage.objects for select to anon, authenticated
+  using (bucket_id = 'fotos' and public.gw_foto(name));
+drop policy if exists "fotos löschen" on storage.objects;
+create policy "fotos löschen" on storage.objects for delete to anon, authenticated
+  using (bucket_id = 'fotos' and public.gw_foto(name));
 
 -- ---------- Wappen ----------
 -- Öffentlicher Speicher, max. 1 MB pro Bild, nur PNG. Nur der angemeldete Gerätewart lädt hoch, nur in den Ordner seiner Wehr: code/uuid/192.png

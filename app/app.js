@@ -19,7 +19,7 @@ async function supabaseApi() {
   const memberFetch = (input, init = {}) => {
     const headers = new Headers(init.headers);
     if (member && /\/(rest|storage)\/v1\//.test(String(input))) headers.set('x-member-token', member);
-    if (token && /\/rpc\/wartung_button|\/object\/wappen\//.test(String(input))) headers.set('x-gw-token', token);
+    if (token && /\/rpc\/wartung_button|\/object\/wappen\/|\/object\/fotos$/.test(String(input))) headers.set('x-gw-token', token);
     return fetch(input, { ...init, headers });
   };
   const sb = createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: false }, global: { fetch: memberFetch } });
@@ -68,7 +68,12 @@ async function supabaseApi() {
     async login(pin) { const { data, error } = await sb.rpc('gw_login', { p_pin: pin }); fail(error); return data; },
     async check(token) { const { data, error } = await sb.rpc('gw_check', { p_token: token }); fail(error); return !!data; },
     async update(token, id, status, note) { const { error } = await sb.rpc('gw_update', { p_token: token, p_id: id, p_status: status, p_note: note }); fail(error); },
-    async remove(token, id) { const { error } = await sb.rpc('gw_delete', { p_token: token, p_id: id }); fail(error); },
+    async remove(token, id) {
+      // Erst das Foto, dann die Meldung: Ohne die Meldung lässt der Speicher das Foto nicht mehr löschen.
+      const { data: r, error: e1 } = await sb.from('reports').select('photo_path').eq('id', id).maybeSingle(); fail(e1);
+      if (r?.photo_path) { const { error } = await sb.storage.from('fotos').remove([r.photo_path]); fail(error); }
+      const { error } = await sb.rpc('gw_delete', { p_token: token, p_id: id }); fail(error);
+    },
     async pushSubscribe(token, sub) { const { error } = await sb.rpc('gw_push_subscribe', { p_token: token, p_sub: sub }); fail(error); },
     subscribe(cb) { setInterval(() => { if (!document.hidden) cb(); }, 30000); },
   };

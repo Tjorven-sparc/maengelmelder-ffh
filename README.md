@@ -113,5 +113,5 @@ Der Ablauf „Supabase wach halten“ fragt 3-mal am Tag die Datenbank ab. Ohne 
 
 ## Bekannte Grenzen
 
-- Beim Löschen einer Meldung bleibt das Foto im Speicher liegen. Bei 1 GB kostenlosem Speicher und ca. 200 KB pro Foto reicht das für etwa 5000 Fotos.
+- Löscht der Gerätewart eine Meldung, wird auch ihr Foto gelöscht. Bei 1 GB kostenlosem Speicher und ca. 200 KB pro Foto reicht das für etwa 5000 Fotos.
 - Kostenloses Supabase: max. 500 MB Datenbank, 1 GB Dateien. Für unter 30 Personen mehr als genug.
