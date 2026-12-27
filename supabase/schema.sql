@@ -356,8 +356,9 @@ begin
   return (select code from wehren where id = gw_wehr(t::uuid));
 end $$;
 
--- Einstellungen der eigenen Wehr. p_wappen = neuer Ordner im Speicher "wappen", null lässt das Wappen, wie es ist.
-create or replace function public.gw_wehr_save(p_token uuid, p_kurz text, p_bereiche text[], p_wappen text) returns jsonb
+-- Einstellungen der eigenen Wehr. p_wappen = neuer Ordner im Speicher "wappen". Bei p_wappen und p_name heißt null: nicht ändern.
+drop function if exists public.gw_wehr_save(uuid, text, text[], text);
+create or replace function public.gw_wehr_save(p_token uuid, p_kurz text, p_bereiche text[], p_wappen text, p_name text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare w uuid := gw_wehr(p_token); c text; b text[];
 begin
@@ -366,19 +367,22 @@ begin
   if char_length(btrim(coalesce(p_kurz, ''))) not between 2 and 15 then
     raise exception 'Der Name unter dem Symbol muss 2 bis 15 Zeichen haben.';
   end if;
+  if p_name is not null and char_length(btrim(p_name)) not between 3 and 80 then
+    raise exception 'Der Name der Feuerwehr muss 3 bis 80 Zeichen haben.';
+  end if;
   select array_agg(x order by n) into b from (
     select btrim(x) x, min(n) n from unnest(p_bereiche) with ordinality u(x, n) where btrim(x) <> '' group by btrim(x)) s;
   if coalesce(cardinality(b), 0) not between 1 and 20 or exists (select 1 from unnest(b) x where char_length(x) > 40) then
     raise exception 'Bitte 1 bis 20 Fahrzeuge oder Bereiche angeben, jeweils höchstens 40 Zeichen.';
   end if;
   if p_wappen is not null and p_wappen !~ ('^' || c || '/[0-9a-f-]{36}$') then raise exception 'Ungültiges Wappen'; end if;
-  update wehren set kurz = btrim(p_kurz), bereiche = b, wappen = coalesce(p_wappen, wappen) where id = w;
+  update wehren set kurz = btrim(p_kurz), bereiche = b, wappen = coalesce(p_wappen, wappen), name = coalesce(btrim(p_name), name) where id = w;
   return wehr_info(c);
 end $$;
 
 -- Rechte: Funktionen sind sonst für alle aufrufbar.
-revoke execute on function public.gw_code(), public.gw_wehr_save(uuid, text, text[], text) from public;
-grant execute on function public.gw_code(), public.gw_wehr_save(uuid, text, text[], text) to anon, authenticated;
+revoke execute on function public.gw_code(), public.gw_wehr_save(uuid, text, text[], text, text) from public;
+grant execute on function public.gw_code(), public.gw_wehr_save(uuid, text, text[], text, text) to anon, authenticated;
 revoke execute on function public.gw_set_pin(text, text), public.wehr_add(text, text, text), public.gw_wehr(uuid)
   from public, anon, authenticated;
 revoke execute on function public.gw_login(text), public.gw_check(uuid), public.gw_update(uuid, uuid, text, text),

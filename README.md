@@ -99,7 +99,7 @@ Der Ablauf „Supabase wach halten“ fragt 3-mal am Tag die Datenbank ab. Ohne 
 2. App vom Home-Bildschirm öffnen, unten auf **Gerätewart** tippen, PIN eingeben.
 3. Oben **Push einschalten** tippen und erlauben.
 4. Test: Von einem anderen Handy einen Mangel melden. Die Push-Nachricht muss ankommen.
-5. Oben **Einstellungen** tippen: Wappen, Name unter dem Symbol und Fahrzeuge der eigenen Wehr festlegen.
+5. Oben **Einstellungen** tippen: Wappen, Name der Feuerwehr, Name unter dem Symbol und Fahrzeuge der eigenen Wehr festlegen.
 
 ## Sicherheit
 

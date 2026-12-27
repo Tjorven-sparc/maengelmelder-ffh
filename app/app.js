@@ -30,7 +30,7 @@ async function supabaseApi() {
     async memberInfo() { const { data, error } = await sb.rpc('member_info'); fail(error); return data; },
     async wehrInfo(code) { const { data, error } = await sb.rpc('wehr_info', { p_code: code }); fail(error); return data; },
     // bilder = { 'Dateiname': Blob } für ein neues Wappen, sonst null
-    async wehrSave(token, kurz, bereiche, bilder) {
+    async wehrSave(token, name, kurz, bereiche, bilder) {
       let ordner = null;
       if (bilder) {
         ordner = `${wehr.code}/${crypto.randomUUID()}`;
@@ -39,7 +39,7 @@ async function supabaseApi() {
           fail(error);
         }));
       }
-      const { data, error } = await sb.rpc('gw_wehr_save', { p_token: token, p_kurz: kurz, p_bereiche: bereiche, p_wappen: ordner });
+      const { data, error } = await sb.rpc('gw_wehr_save', { p_token: token, p_kurz: kurz, p_bereiche: bereiche, p_wappen: ordner, p_name: name });
       fail(error);
       return data;
     },
@@ -100,13 +100,13 @@ function demoApi() {
     async register(code, name) { return info(code) && name.trim().toLowerCase() === 'max könig' ? { token: `demo-${code}`, name: 'Max König', ...info(code) } : null; },
     async memberInfo() { return eigene(); },
     async wehrInfo(code) { return info(code); },
-    async wehrSave(token, kurz, bereiche, bilder) {
+    async wehrSave(token, name, kurz, bereiche, bilder) {
       let { wappen } = eigene();
       if (bilder) {
         const alsText = (blob) => new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(blob); });
         wappen = { '192.png': await alsText(bilder['192.png']), 'apple.png': await alsText(bilder['apple.png']) };
       }
-      store.set(`ffh-demo-wehr-${eigene().code}`, JSON.stringify({ kurz, bereiche, wappen }));
+      store.set(`ffh-demo-wehr-${eigene().code}`, JSON.stringify({ wehr: name, kurz, bereiche, wappen }));
       return eigene();
     },
     async wartung() { return false; },
@@ -398,6 +398,7 @@ function wehrFormular(auf) {
   if (!auf) return;
   $('w-datei').value = '';
   $('w-err').textContent = '';
+  $('w-name').value = wehr.wehr;
   $('w-kurz').value = $('w-bildname').textContent = wehr.kurz;
   $('w-bereiche').value = wehr.bereiche.join('\n');
   wappenVorschau(null);
@@ -548,14 +549,15 @@ async function openApp() {
   });
   $('wehrform').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const name = $('w-name').value.trim();
     const kurz = $('w-kurz').value.trim();
     const bereiche = [...new Set($('w-bereiche').value.split('\n').map((x) => x.trim()).filter(Boolean))];
-    const err = kurz.length < 2 ? 'Bitte einen Namen für das Symbol eingeben.' : !bereiche.length ? 'Bitte mindestens ein Fahrzeug oder einen Bereich eintragen.' : '';
+    const err = name.length < 3 ? 'Bitte den Namen der Feuerwehr eingeben.' : kurz.length < 2 ? 'Bitte einen Namen für das Symbol eingeben.' : !bereiche.length ? 'Bitte mindestens ein Fahrzeug oder einen Bereich eintragen.' : '';
     $('w-err').textContent = err;
     if (err) return;
     const btn = $('w-send'); btn.disabled = true;
     try {
-      setWehr(await api.wehrSave(token, kurz, bereiche, wappenBilder));
+      setWehr(await api.wehrSave(token, name, kurz, bereiche, wappenBilder));
       wehrFormular(false);
       toast('Gespeichert.');
     } catch (ex) {
