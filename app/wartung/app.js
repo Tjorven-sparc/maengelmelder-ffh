@@ -15,7 +15,7 @@ function tag(n = 0) {
 function plusIntervall(datum, intervall) {
   const [j, m, t] = datum.split('-').map(Number);
   if (intervall === 'wöchentlich') return alsText(new Date(j, m - 1, t + 7));
-  const monate = { monatlich: 1, halbjährlich: 6, jährlich: 12 }[intervall];
+  const monate = { monatlich: 1, 'alle 3 Monate': 3, halbjährlich: 6, jährlich: 12 }[intervall];
   if (!monate) return '';
   const letzter = new Date(j, m + monate, 0).getDate();
   return alsText(new Date(j, m - 1 + monate, Math.min(t, letzter)));
