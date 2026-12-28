@@ -7,6 +7,7 @@ const NAME_KEY = 'ffh-name';
 const MEMBER_KEY = 'ffh-member-token';
 const WEHR_KEY = 'ffh-wehr';
 const KONTEN_KEY = 'ffh-konten';
+const PUSH_KEY = 'ffh-push'; // Code der Wehr, für die Push auf diesem Gerät zuletzt eingeschaltet wurde
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* egal */ } },
@@ -294,10 +295,22 @@ async function enablePush() {
     const sub = (await reg.pushManager.getSubscription())
       || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(CFG.vapidPublicKey) });
     await api.pushSubscribe(token, sub.toJSON());
+    store.set(PUSH_KEY, wehr.code);
     info.textContent = 'Push ist an. Bei jeder neuen Meldung kommt eine Nachricht auf dieses Handy.';
   } catch (e) {
     info.textContent = 'Push einschalten hat nicht geklappt: ' + e.message;
   }
+}
+
+// Push auf diesem Gerät abschalten, außer er gehört zu einer anderen Wehr. Den alten Eintrag löscht der Server beim nächsten Versand.
+async function pushAus(code) {
+  if (![null, code].includes(store.get(PUSH_KEY))) return;
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await (await reg?.pushManager?.getSubscription())?.unsubscribe();
+    store.set(PUSH_KEY, null);
+    $('pushinfo').hidden = true;
+  } catch { /* dann bleibt Push an */ }
 }
 
 /* ---------- Feuerwehr ---------- */
@@ -314,7 +327,9 @@ const wappenUrl = (w, datei) => {
 };
 
 // Name und Wappen im Kopf der Seite und für den Startbildschirm
+let gezeigt = null; // Code der Wehr, die gerade oben steht
 function zeigeWehr(w) {
+  gezeigt = w?.code ?? null;
   $('wehrname').textContent = w?.wehr || 'Für Feuerwehren';
   datenschutz.hidden = !w || WIE_BISHER.includes(w.code);
   document.title = w ? `Mängelmelder ${w.wehr}` : 'Feuerwehr Mängelmelder';
@@ -340,16 +355,18 @@ function setWehr(w) {
   const vorher = String(wehr?.bereiche);
   wehr = w && { code: w.code, wehr: w.wehr, kurz: w.kurz, bereiche: w.bereiche, wappen: w.wappen };
   store.set(WEHR_KEY, wehr && JSON.stringify(wehr));
+  const andere = gezeigt && gezeigt !== wehr?.code;
   zeigeWehr(wehr);
   $('einladen').hidden = !wehr;
   kontenZeigen();
   if (String(wehr?.bereiche) !== vorher) chipGroup($('f-bereich'), 'bereich', wehr?.bereiche || []);
+  if (andere) { $('form').hidden = true; $('openform').hidden = false; resetForm(); } // angefangene Meldung gehörte zur anderen Wehr
 }
 
 /* ---------- Mehrere Accounts auf einem Gerät ---------- */
 
 const neuerAccount = location.search === '?neu';
-const WIE_BISHER = ['helse']; // diese Wehren sehen „Zweiten Account hinzufügen“ und die Datenschutz-Hinweise zur Testversion nicht
+const WIE_BISHER = ['helse']; // diese Wehren sehen „Zweiten Account hinzufügen“ und die Datenschutz-Hinweise zur Testversion nicht, und Push bleibt nach dem Abmelden an
 
 const kontenLeiste = document.createElement('nav');
 kontenLeiste.className = 'konten';
@@ -360,6 +377,10 @@ kontoNeu.type = 'button';
 kontoNeu.className = 'link';
 kontoNeu.textContent = 'Zweiten Account hinzufügen';
 $('einladen').after(kontoNeu);
+const kontoWeg = document.createElement('button');
+kontoWeg.type = 'button';
+kontoWeg.className = 'link';
+kontoNeu.after(kontoWeg);
 const datenschutz = document.createElement('p');
 datenschutz.innerHTML = '<a class="link" href="datenschutz.html">Datenschutz</a>';
 document.querySelector('footer').append(datenschutz);
@@ -379,12 +400,24 @@ function kontoWechseln(code) {
   store.set(KONTEN_KEY, konten.length ? JSON.stringify(konten) : null);
 }
 
+// Wechseln und neu laden. Bis dahin ist nichts mehr zu sehen, damit keine Meldung bei der falschen Wehr landet.
+function wechseln(code) {
+  if (code !== wehr?.code || !member) kontoWechseln(code);
+  $('app').hidden = $('gwbar').hidden = true;
+  const los = () => location.replace('./');
+  los();
+  setInterval(los, 3000); // falls das Laden abgebrochen wurde
+}
+
 // Die Leiste zum Wechseln gibt es nur, wenn das Gerät mehr als einen Account hat
 function kontenZeigen() {
   kontenLeiste.hidden = !konten.length;
   kontenLeiste.innerHTML = [wehr, ...konten.map((k) => k.wehr)].filter(Boolean).sort((a, b) => a.code.localeCompare(b.code))
     .map((w) => `<button type="button" class="ghost" data-code="${esc(w.code)}"${w.code === wehr?.code ? ' aria-current="true"' : ''}>${esc(w.wehr)}</button>`).join('');
   kontoNeu.hidden = !wehr || konten.length > 0 || neuerAccount || WIE_BISHER.includes(wehr.code);
+  kontoWeg.hidden = !wehr || !konten.length;
+  kontoWeg.dataset.sure = '';
+  kontoWeg.textContent = 'Diesen Account vom Gerät entfernen';
 }
 
 /* ---------- Einladen und installieren ---------- */
@@ -545,11 +578,16 @@ async function openApp() {
     $('f-err').textContent = err;
     if (err) return;
     const btn = $('f-send'); btn.disabled = true; btn.textContent = 'Wird gesendet …';
+    const fuer = gezeigt;
+    const konto = member;
     try {
       if (fotoLaedt) {
         await fotoLaedt;
         if (!photoBlob) return; // Foto nicht lesbar oder abgebrochen, Hinweis steht im Formular
       }
+      // Die Meldung geht nur raus, wenn dieses Gerät wirklich bei der Wehr angemeldet ist, die beim Schreiben oben stand
+      const info = await api.memberInfo();
+      if (info?.code !== fuer || gezeigt !== fuer || member !== konto) throw new Error('Anmeldung hat sich geändert, Seite neu laden');
       await api.create(r, photoBlob);
       store.set(NAME_KEY, r.name);
       $('form').hidden = true; $('openform').hidden = false;
@@ -602,7 +640,11 @@ async function openApp() {
       scrollTo({ top: 0, behavior: 'smooth' });
     } catch (ex) { $('gwerr').textContent = ex.message; }
   });
-  $('logout').addEventListener('click', () => { setGw(null); toast('Abgemeldet.'); });
+  $('logout').addEventListener('click', () => {
+    setGw(null);
+    toast('Abgemeldet.');
+    if (wehr && !WIE_BISHER.includes(wehr.code)) pushAus(wehr.code);
+  });
   $('pushbtn').addEventListener('click', enablePush);
 
   $('wehrbtn').addEventListener('click', () => { if (wehr) wehrFormular($('wehrform').hidden); });
@@ -638,10 +680,16 @@ async function openApp() {
   kontenLeiste.addEventListener('click', (e) => {
     const code = e.target.closest('button')?.dataset.code;
     if (!code) return;
-    if (code !== wehr?.code) kontoWechseln(code);
-    location.replace('./');
+    wechseln(code);
   });
   kontoNeu.addEventListener('click', () => { location.href = './?neu'; });
+  kontoWeg.addEventListener('click', async () => {
+    if (kontoWeg.dataset.sure !== '1') { kontoWeg.dataset.sure = '1'; kontoWeg.textContent = `„${wehr.wehr}“ wirklich entfernen?`; return; }
+    kontoWeg.disabled = true;
+    await pushAus(wehr.code);
+    member = null; // damit kontoWechseln diesen Account nicht zur Seite legt
+    wechseln(konten[0].wehr.code);
+  });
   // In einem anderen Fenster gewechselt: hier auch
   addEventListener('storage', (e) => { if (e.key === KONTEN_KEY) location.replace('./'); });
 
@@ -679,7 +727,7 @@ async function openApp() {
       // Zweiter Account oder Einladung einer anderen Feuerwehr: erst nach dem Registrieren wechseln
       $('gatewechsel').innerHTML = `Dieses Gerät ist bei „${esc(wehr.wehr)}“ angemeldet. Das bleibt so. Nach dem Bestätigen kannst du oben zwischen beiden wechseln. <a href="./">Abbrechen</a>`;
       $('gatewechsel').hidden = $('gate').hidden = false;
-      $('app').hidden = $('einladen').hidden = kontoNeu.hidden = true;
+      $('app').hidden = $('einladen').hidden = kontoNeu.hidden = kontoWeg.hidden = true;
     } else if (member) await openApp();
     if (linkCode && !$('gate').hidden) {
       // Schon vor dem Registrieren zeigen, zu welcher Wehr die Einladung gehört
