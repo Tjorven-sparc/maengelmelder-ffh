@@ -152,7 +152,7 @@ let api;
 let rows = [];
 let token = store.get(GW_KEY);
 let member = store.get(MEMBER_KEY);
-let wehr = null; // Feuerwehr dieses Geräts: { code, wehr, kurz, bereiche, wappen }
+let wehr = null; // Feuerwehr dieses Geräts: { code, wehr, kurz, bereiche, wappen, einladung }
 try { wehr = JSON.parse(store.get(WEHR_KEY)); } catch { /* wird beim Start neu geholt */ }
 // Weitere Accounts auf diesem Gerät: [{ member, token, name, wehr }]. Der aktive steht in den Schlüsseln oben.
 let konten = [];
@@ -212,8 +212,10 @@ function render() {
 }
 
 async function reload() {
+  const konto = member;
   try {
     const next = await api.list();
+    if (member !== konto) return; // inzwischen anderer Account: diese Meldungen gehören nicht hierher
     $('loadmsg').hidden = true;
     // Nur bei Änderungen neu zeichnen, sonst gehen Eingaben des Gerätewarts verloren.
     if (JSON.stringify(next) !== JSON.stringify(rows)) { rows = next; render(); }
@@ -332,7 +334,7 @@ function zeigeWehr(w) {
   gezeigt = w?.code ?? null;
   $('wehrname').textContent = w?.wehr || 'Für Feuerwehren';
   datenschutz.hidden = !w || WIE_BISHER.includes(w.code);
-  document.title = w ? `Mängelmelder ${w.wehr}` : 'Feuerwehr Mängelmelder';
+  document.title = w?.wehr ? `Mängelmelder ${w.wehr}` : 'Feuerwehr Mängelmelder';
   $('wappen').src = wappenUrl(w, '192.png');
   document.querySelector('link[rel="apple-touch-icon"]').href = wappenUrl(w, 'apple.png');
   document.querySelector('meta[name="apple-mobile-web-app-title"]').content = w?.kurz || 'Mängelmelder';
@@ -353,7 +355,7 @@ function manifestFuer(code) {
 
 function setWehr(w) {
   const vorher = String(wehr?.bereiche);
-  wehr = w && { code: w.code, wehr: w.wehr, kurz: w.kurz, bereiche: w.bereiche, wappen: w.wappen };
+  wehr = w && { code: w.code, wehr: w.wehr, kurz: w.kurz, bereiche: w.bereiche, wappen: w.wappen, einladung: w.einladung ?? wehr?.einladung };
   store.set(WEHR_KEY, wehr && JSON.stringify(wehr));
   const andere = gezeigt && gezeigt !== wehr?.code;
   zeigeWehr(wehr);
@@ -435,7 +437,7 @@ function installZeigen() {
 }
 
 async function einladen() {
-  const url = new URL(`./?w=${wehr.code}`, location.href).href;
+  const url = new URL(`./?w=${wehr.einladung || wehr.code}`, location.href).href; // ein Link für alle, der Name entscheidet über die Wehr
   const text = `Mängelmelder ${wehr.wehr}: Link antippen, App ablegen und Vor- und Nachnamen eingeben.`;
   // Handy: Teilen-Menü mit WhatsApp und Co. PC: Link kopieren
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
@@ -504,7 +506,8 @@ function setMember(t) {
 
 async function openApp() {
   if (token) {
-    try { if (!(await api.check(token))) token = null; } catch { /* offline: Token behalten */ }
+    const pin = token;
+    try { if (!(await api.check(pin)) && token === pin) token = null; } catch { /* offline: Token behalten */ }
   }
   setGw(token);
   await reload();
@@ -521,18 +524,31 @@ async function openApp() {
   setWehr(member ? wehr : null);
   if (linkCode) manifestFuer(linkCode);
   resetForm();
-  $('gatecode').value = linkCode;
-  $('gatecodefeld').hidden = !!linkCode;
+  const codeVorgeben = () => {
+    const code = linkCode || (neuerAccount && wehr?.einladung) || '';
+    if (code) $('gatecode').value = code;
+    $('gatecodefeld').hidden = !!code;
+  };
+  codeVorgeben();
 
-  $('gateform').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = $('gatesend'); btn.disabled = true;
+  const registrieren = async (code) => {
+    const btn = $('gatesend');
+    if (btn.disabled) return; // läuft schon
+    btn.disabled = true;
     $('gateerr').textContent = '';
+    $('gatewahl').hidden = true;
     try {
-      const m = await api.register(codeAus($('gatecode').value), $('gatename').value);
+      const m = await api.register(code, $('gatename').value);
       if (!m) {
-        $('gateerr').textContent = 'Code oder Name ist nicht hinterlegt.';
-        $('gatecodefeld').hidden = false;
+        const gemeinsam = (await api.wehrInfo(code))?.gemeinsam;
+        $('gateerr').textContent = gemeinsam ? 'Dieser Name ist nicht hinterlegt. Bitte Vor- und Nachnamen prüfen.' : 'Code oder Name ist nicht hinterlegt.';
+        if (!gemeinsam) $('gatecodefeld').hidden = false;
+        return;
+      }
+      if (m.auswahl) { // Der Name steht in mehreren Wehren
+        $('gatewahl').innerHTML = '<p>Du bist mehrmals eingetragen. Wohin möchtest du?</p>'
+          + m.auswahl.map((x) => `<button type="button" class="ghost" data-code="${esc(x.code)}">${esc(x.wehr)}</button>`).join('');
+        $('gatewahl').hidden = false;
         return;
       }
       if (wehr?.code !== m.code) { kontoWechseln(m.code); token = null; store.set(GW_KEY, null); } // andere Wehr, andere Gerätewart-PIN
@@ -545,7 +561,10 @@ async function openApp() {
     } catch (ex) {
       $('gateerr').textContent = /Versuche/.test(ex.message) ? ex.message : 'Prüfung hat nicht geklappt. Internet prüfen und nochmal versuchen.';
     } finally { btn.disabled = false; }
-  });
+  };
+  $('gateform').addEventListener('submit', (e) => { e.preventDefault(); registrieren(codeAus($('gatecode').value)); });
+  $('gatewahl').addEventListener('click', (e) => { const code = e.target.closest('button')?.dataset.code; if (code) registrieren(code); });
+  $('gatename').addEventListener('input', () => { $('gatewahl').hidden = true; });
 
   $('openform').addEventListener('click', () => {
     $('form').hidden = false; $('openform').hidden = true;
@@ -718,12 +737,16 @@ async function openApp() {
     $('gatesend').disabled = false;
     if (member) {
       try {
+        const konto = member;
         const info = await api.memberInfo();
-        if (!info) setMember(null);
-        setWehr(info);
+        if (member === konto) { // sonst inzwischen gewechselt
+          if (!info) setMember(null);
+          setWehr(info);
+          codeVorgeben();
+        }
       } catch { /* offline: Registrierung behalten */ }
     }
-    if (member && wehr && (neuerAccount || (linkCode && linkCode !== wehr.code))) {
+    if (member && wehr && (neuerAccount || (linkCode && ![wehr.code, wehr.einladung].includes(linkCode)))) {
       // Zweiter Account oder Einladung einer anderen Feuerwehr: erst nach dem Registrieren wechseln
       $('gatewechsel').innerHTML = `Dieses Gerät ist bei „${esc(wehr.wehr)}“ angemeldet. Das bleibt so. Nach dem Bestätigen kannst du oben zwischen beiden wechseln. <a href="./">Abbrechen</a>`;
       $('gatewechsel').hidden = $('gate').hidden = false;

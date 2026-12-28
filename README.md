@@ -54,7 +54,7 @@ Dann im Browser `http://localhost:5173` öffnen.
    delete from public.members where wehr_id = public.wehr_von('code') and name_key = public.member_key('Vorname Nachname');
    ```
    Die Namen **nie** in eine Datei im Repository schreiben, es ist öffentlich.
-5. Einladungslink an die Kameraden schicken: Adresse der App mit `?w=code` am Ende, zum Beispiel `https://feuerwehr-maengelmelder.de/?w=code`. Wer die App ohne diesen Link öffnet, gibt den Link oder den Code ein. Registrierte verschicken den Link auch mit dem Knopf **Einladungslink verschicken** unten in der App.
+5. Einladungslink an die Kameraden schicken. Es gibt **einen Link für alle Wehren**, der Name entscheidet, zu welcher Wehr das Gerät kommt. Der Code entsteht zufällig in der Datenbank und gehört nicht ins Repository. Ansehen mit `select code from public.einladung;`, der Link ist die Adresse der App mit `?w=` und diesem Code. Steht ein Name in mehreren Wehren, fragt die App einmal nach. Links mit dem Code einer einzelnen Wehr (`?w=code`) gehen weiter. Registrierte verschicken den gemeinsamen Link mit dem Knopf **Einladungslink verschicken** unten in der App.
 
 ### 3. Zugangsdaten in die App eintragen
 

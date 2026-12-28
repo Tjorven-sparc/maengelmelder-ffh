@@ -81,11 +81,25 @@ begin
 end $$;
 revoke execute on function public.wehr_von(text) from public, anon, authenticated;
 
+-- Gemeinsame Einladung: ein Link für alle Wehren (…/?w=code). Der Name entscheidet dann, zu welcher Wehr das Gerät kommt.
+-- Der Code entsteht hier zufällig und gehört nie ins Repository. Ansehen, im SQL Editor: select code from public.einladung;
+create table if not exists public.einladung (
+  code       text primary key check (code ~ '^einladung-[a-z0-9]{10,19}$'),
+  created_at timestamptz not null default now()
+);
+alter table public.einladung enable row level security;
+revoke all on public.einladung from anon, authenticated;
+insert into public.einladung (code)
+select 'einladung-' || left(replace(gen_random_uuid()::text, '-', ''), 10) where not exists (select 1 from public.einladung);
+
 -- Was die App über eine Wehr wissen darf. Das ist öffentlich: Name, Wappen und Bereiche sieht jeder, der den Code kennt.
+-- Bei der gemeinsamen Einladung steht nur fest, dass es sie gibt.
 create or replace function public.wehr_info(p_code text) returns jsonb
 language sql security definer stable set search_path = public as $$
   select jsonb_build_object('code', code, 'wehr', name, 'kurz', kurz, 'bereiche', bereiche, 'wappen', wappen)
-  from wehren where code = lower(btrim(p_code));
+  from wehren where code = lower(btrim(p_code))
+  union all
+  select jsonb_build_object('code', code, 'gemeinsam', true) from einladung where code = lower(btrim(p_code));
 $$;
 
 -- Beschreibung für den Startbildschirm (Web-App-Manifest) mit Name und Wappen der Wehr. p_app = Adresse der App.
@@ -93,14 +107,15 @@ create or replace function public.wehr_manifest(p_code text, p_app text) returns
 language sql security definer stable set search_path = public as $$
   select json_build_object(
     'id', p_app || '?w=' || code, 'start_url', p_app || '?w=' || code, 'scope', p_app,
-    'name', 'Mängelmelder ' || name, 'short_name', kurz, 'lang', 'de',
+    'name', titel, 'short_name', kurz, 'lang', 'de',
     'display', 'standalone', 'background_color', '#ffffff', 'theme_color', '#c8102e',
     'icons', json_build_array(
       json_build_object('src', o || '192.png', 'sizes', '192x192', 'type', 'image/png'),
       json_build_object('src', o || '512.png', 'sizes', '512x512', 'type', 'image/png'),
       json_build_object('src', o || 'maske.png', 'sizes', '512x512', 'type', 'image/png', 'purpose', 'maskable')))
-  from (select *, case when wappen is null then p_app || 'icons/neutral/' when wappen like 'https://%' then wappen || '/'
-    else '/storage/v1/object/public/wappen/' || wappen || '/' end as o from wehren) w
+  from (select code, 'Mängelmelder ' || name as titel, kurz, case when wappen is null then p_app || 'icons/neutral/' when wappen like 'https://%' then wappen || '/'
+    else '/storage/v1/object/public/wappen/' || wappen || '/' end as o from wehren
+    union all select code, 'Feuerwehr Mängelmelder', 'Mängelmelder', p_app || 'icons/neutral/' from einladung) w
   where code = lower(btrim(p_code)) and p_app ~ '^https?://[^?#]+/$';
 $$;
 revoke execute on function public.wehr_info(text), public.wehr_manifest(text, text) from public;
@@ -134,10 +149,12 @@ create table if not exists public.member_sessions (
   member_id  uuid not null references public.members (id) on delete cascade,
   created_at timestamptz not null default now()
 );
+-- Ohne Wehr: falscher Name bei der gemeinsamen Einladung.
 create table if not exists public.member_failed (
   at      timestamptz not null default now(),
-  wehr_id uuid not null references public.wehren (id) on delete cascade
+  wehr_id uuid references public.wehren (id) on delete cascade
 );
+alter table public.member_failed alter column wehr_id drop not null;
 
 alter table public.members         enable row level security;
 alter table public.member_sessions enable row level security;
@@ -145,24 +162,37 @@ alter table public.member_failed   enable row level security;
 revoke all on public.members, public.member_sessions, public.member_failed from anon, authenticated;
 
 -- Registrieren: gibt Token, Namen und Wehr zurück, oder null, wenn Code oder Name nicht hinterlegt ist.
--- Nach 30 Fehlversuchen in 15 Minuten ist das Registrieren für diese Wehr gesperrt.
+-- Mit der gemeinsamen Einladung sucht die Datenbank die Wehr über den Namen. Steht er in mehreren Wehren,
+-- kommt nur eine Auswahl zurück, und die App registriert danach mit dem Code der gewählten Wehr.
+-- Nach 30 Fehlversuchen in 15 Minuten ist das Registrieren für diese Wehr oder für die gemeinsame Einladung gesperrt.
 create or replace function public.member_register(p_code text, p_name text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare w wehren; m members; t uuid;
+declare w wehren; m members; t uuid; g boolean; n int;
 begin
   select * into w from wehren where code = lower(btrim(p_code));
-  if w.id is null then return null; end if;
-  if (select count(*) from member_failed where wehr_id = w.id and at > now() - interval '15 minutes') >= 30 then
+  g := w.id is null and exists (select 1 from einladung where code = lower(btrim(p_code)));
+  if w.id is null and not g then return null; end if;
+  if (select count(*) from member_failed where wehr_id is not distinct from w.id and at > now() - interval '15 minutes') >= 30 then
     raise exception 'Zu viele falsche Versuche. Bitte 15 Minuten warten.';
   end if;
-  select * into m from members where wehr_id = w.id and name_key = member_key(p_name);
+  if g then
+    select count(*) into n from members where name_key = member_key(p_name);
+    if n > 1 then
+      return (select jsonb_build_object('auswahl', jsonb_agg(jsonb_build_object('code', x.code, 'wehr', x.name) order by x.name, x.code))
+        from members y join wehren x on x.id = y.wehr_id where y.name_key = member_key(p_name));
+    end if;
+    select * into m from members where name_key = member_key(p_name);
+  else
+    select * into m from members where wehr_id = w.id and name_key = member_key(p_name);
+  end if;
   if m.id is null then
     insert into member_failed (wehr_id) values (w.id);
     return null;
   end if;
   delete from member_failed where at < now() - interval '1 day';
   insert into member_sessions (member_id) values (m.id) returning token into t;
-  return wehr_info(w.code) || jsonb_build_object('token', t, 'name', m.name);
+  return (select wehr_info(code) from wehren where id = m.wehr_id)
+    || jsonb_build_object('token', t, 'name', m.name, 'einladung', (select code from einladung limit 1));
 end $$;
 
 -- Zu welcher Wehr gehört das Gerät? null, wenn es nicht registriert ist.
@@ -178,10 +208,10 @@ language sql security definer stable set search_path = public as $$
   select member_wehr() is not null;
 $$;
 
--- Angaben zur eigenen Wehr, oder null, wenn das Gerät nicht registriert ist.
+-- Angaben zur eigenen Wehr und die gemeinsame Einladung zum Weiterschicken, oder null, wenn das Gerät nicht registriert ist.
 create or replace function public.member_info() returns jsonb
 language sql security definer stable set search_path = public as $$
-  select wehr_info(code) from wehren where id = member_wehr();
+  select wehr_info(code) || jsonb_build_object('einladung', (select code from einladung limit 1)) from wehren where id = member_wehr();
 $$;
 
 revoke execute on function public.member_key(text), public.member_register(text, text), public.member_wehr(),
