@@ -262,7 +262,8 @@ create policy "kameraden melden" on public.reports for insert to anon, authentic
 -- Nur diese Spalten darf die App beim Melden setzen. Ändern und Löschen geht nur über die Gerätewart-Funktionen.
 revoke insert, update, delete on public.reports from anon, authenticated;
 grant select on public.reports to anon, authenticated;
-grant insert (bereich, art, dringlichkeit, text, name, photo_path) on public.reports to anon, authenticated;
+-- Die Nummer (id) vergibt die App, damit eine nochmal gesendete Meldung nicht doppelt entsteht.
+grant insert (id, bereich, art, dringlichkeit, text, name, photo_path) on public.reports to anon, authenticated;
 
 -- ---------- Gerätewart ----------
 create table if not exists public.gw_config (
@@ -286,6 +287,9 @@ create table if not exists public.push_subs (
   sub        jsonb not null,
   created_at timestamptz not null default now()
 );
+-- Push gehört zur Anmeldung des Geräts: Wird der Name oder die Anmeldung gelöscht, ist auch das Push-Abo weg.
+-- Leer = Abo von vor dieser Regel. Es läuft weiter, bis Push auf dem Gerät neu eingeschaltet wird.
+alter table public.push_subs add column if not exists member_token uuid references public.member_sessions (token) on delete cascade;
 
 alter table public.gw_config   enable row level security;
 alter table public.gw_sessions enable row level security;
@@ -373,8 +377,9 @@ declare w uuid := gw_wehr(p_token);
 begin
   if w is null then raise exception 'Nicht angemeldet'; end if;
   if coalesce(p_sub->>'endpoint', '') !~ '^https://' then raise exception 'Ungültiges Push-Abo'; end if;
-  insert into push_subs (wehr_id, endpoint, sub) values (w, p_sub->>'endpoint', p_sub)
-  on conflict (endpoint) do update set sub = excluded.sub, wehr_id = excluded.wehr_id;
+  insert into push_subs (wehr_id, endpoint, sub, member_token)
+  values (w, p_sub->>'endpoint', p_sub, (current_setting('request.headers', true)::json ->> 'x-member-token')::uuid)
+  on conflict (endpoint) do update set sub = excluded.sub, wehr_id = excluded.wehr_id, member_token = excluded.member_token;
 end $$;
 
 -- Code der Wehr, wenn dieses Gerät gerade als Gerätewart angemeldet ist (Header x-gw-token), sonst null.

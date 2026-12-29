@@ -54,18 +54,19 @@ async function supabaseApi() {
       fail(error);
       return data.map((r) => ({ ...r, photo_url: r.photo_path ? sb.storage.from('fotos').getPublicUrl(r.photo_path).data.publicUrl : null }));
     },
-    async create(r, photo) {
+    async gibtEs(id) { const { data, error } = await sb.from('reports').select('id').eq('id', id).maybeSingle(); fail(error); return !!data; },
+    // Meldung und Foto haben dieselbe feste Nummer. Gibt es sie schon, kam ein früherer Versuch doch an.
+    async create(id, r, photo) {
       let photo_path = null;
       if (photo) {
         if (!wehr) throw new Error('Internet prüfen');
-        photo_path = `${wehr.code}/${crypto.randomUUID()}.jpg`; // jede Wehr hat ihren eigenen Ordner
+        photo_path = `${wehr.code}/${id}.jpg`; // jede Wehr hat ihren eigenen Ordner
         const { error } = await sb.storage.from('fotos').upload(photo_path, photo, { contentType: 'image/jpeg', upsert: false });
-        fail(error);
+        if (!/already exists/i.test(error?.message)) fail(error); // schon beim früheren Versuch hochgeladen
       }
-      const { data, error } = await sb.from('reports').insert({ ...r, photo_path }).select('id').single();
-      fail(error);
-      sb.functions.invoke('notify', { body: { id: data.id } }).catch(() => {});
-      return data.id;
+      const { error } = await sb.from('reports').insert({ ...r, id, photo_path });
+      if (error?.code !== '23505') fail(error);
+      sb.functions.invoke('notify', { body: { id } }).catch(() => {});
     },
     async login(pin) { const { data, error } = await sb.rpc('gw_login', { p_pin: pin }); fail(error); return data; },
     async check(token) { const { data, error } = await sb.rpc('gw_check', { p_token: token }); fail(error); return !!data; },
@@ -122,12 +123,12 @@ function demoApi() {
       return load().filter((r) => r.status !== 'Erledigt' || Date.parse(r.done_at) > cutoff)
         .map((r) => ({ ...r, photo_url: photos.get(r.id) || null }));
     },
-    async create(r, photo) {
+    async gibtEs(id) { return load().some((x) => x.id === id); },
+    async create(id, r, photo) {
       const rows = load();
-      const id = 'd' + Date.now();
       rows.unshift({ id, created_at: new Date().toISOString(), ...r, status: 'Gesendet', note: null, done_at: null });
       if (photo) photos.set(id, URL.createObjectURL(photo));
-      save(rows); changed(); return id;
+      save(rows); changed();
     },
     async login(pin) { return pin === '123456' ? TOKEN : null; },
     async check(token) { return token === TOKEN; },
@@ -159,6 +160,7 @@ let konten = [];
 try { konten = JSON.parse(store.get(KONTEN_KEY)) || []; } catch { /* keine weiteren */ }
 let photoBlob = null;
 let fotoLaedt = null; // läuft, solange ein ausgewähltes Foto noch verkleinert wird
+let versuch = null; // Meldung, deren Senden noch nicht bestätigt ist: { id, inhalt, foto }
 
 const toast = (msg) => {
   const t = $('toast'); t.textContent = msg; t.hidden = false;
@@ -241,6 +243,7 @@ function resetForm() {
   $('f-text').value = '';
   $('f-err').textContent = '';
   setPhoto(null);
+  versuch = null;
   $('f-name').value = store.get(NAME_KEY) || '';
 }
 
@@ -607,7 +610,11 @@ async function openApp() {
       // Die Meldung geht nur raus, wenn dieses Gerät wirklich bei der Wehr angemeldet ist, die beim Schreiben oben stand
       const info = await api.memberInfo();
       if (info?.code !== fuer || gezeigt !== fuer || member !== konto) throw new Error('Anmeldung hat sich geändert, Seite neu laden');
-      await api.create(r, photoBlob);
+      // Nochmal senden behält die Nummer, damit nichts doppelt ankommt. Wurde etwas geändert und die alte Fassung ist schon da, ist es eine neue Meldung.
+      const inhalt = JSON.stringify(r);
+      if (versuch && (versuch.foto !== photoBlob || (versuch.inhalt !== inhalt && await api.gibtEs(versuch.id)))) versuch = null;
+      versuch = { id: versuch?.id ?? crypto.randomUUID(), inhalt, foto: photoBlob };
+      await api.create(versuch.id, r, photoBlob);
       store.set(NAME_KEY, r.name);
       $('form').hidden = true; $('openform').hidden = false;
       resetForm();

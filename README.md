@@ -49,7 +49,7 @@ Dann im Browser `http://localhost:5173` öffnen.
    ```sql
    insert into public.members (wehr_id, name) values (public.wehr_von('code'), 'Vorname Nachname');
    ```
-   Name entfernen (sperrt auch alle Handys dieser Person):
+   Name entfernen (sperrt auch alle Handys dieser Person und beendet dort Push):
    ```sql
    delete from public.members where wehr_id = public.wehr_von('code') and name_key = public.member_key('Vorname Nachname');
    ```
