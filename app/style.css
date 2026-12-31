@@ -102,6 +102,7 @@ footer{max-width:720px;margin:0 auto;padding:8px 16px calc(32px + env(safe-area-
 .install .big{margin-top:10px}
 #einladen{display:block;margin:0 auto 4px}
 #einladen[hidden]{display:none}
+.version{margin:12px 0 0;font-size:13px;color:var(--mute)}
 
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);max-width:calc(100% - 32px);background:#161616;color:#fff;padding:12px 18px;border-radius:12px;font-weight:600;box-shadow:0 6px 20px #0005;z-index:20}
 .zoom{position:fixed;inset:0;background:#000d;display:grid;place-items:center;padding:16px;z-index:30;cursor:zoom-out}

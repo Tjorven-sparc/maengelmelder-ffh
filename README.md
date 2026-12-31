@@ -10,6 +10,7 @@ Anforderungen: [ANFORDERUNGEN.md](ANFORDERUNGEN.md)
 | `app/` | Die App (HTML, CSS, JavaScript). Wird so wie sie ist ins Internet gestellt. |
 | `app/config.js` | Einstellungen: Supabase-Zugang, Push-Schlüssel, Status. |
 | `supabase/schema.sql` | Datenbank, Sicherheitsregeln, Gerätewart-PIN, Foto-Speicher. |
+| `supabase/sicherung.sql` | Funktion für die tägliche Sicherung. Nur lesen, nur mit Schlüssel. |
 | `supabase/functions/notify/` | Server-Funktion für Push-Nachrichten an den Gerätewart. |
 | `.github/workflows/` | Veröffentlichen auf GitHub Pages und Supabase wach halten. |
 
